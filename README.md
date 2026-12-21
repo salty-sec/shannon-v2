@@ -13,10 +13,35 @@ It is named after Claude Shannon, who worked out how much signal fits through a 
 
 ## Where this project stands
 
-Shannon v2 is at the very start. This repository holds the agreed design, in `docs/SPEC.md`, and nothing else yet.
-The first step is a small test build that checks Tauri's web view on Linux can do everything the first Shannon does,
-such as its glass panels, the live preview and voice input. If it can't, Shannon v2 stays on Electron and only the
-agent underneath changes. This readme will grow to explain how to build and run the app as the code lands.
+The first working version is here (milestone 5 of `docs/SPEC.md`). It runs on Linux with Tauri 2 and WebKitGTK, and
+it drives Betty in two ways:
+
+- **Conversations.** Pick a project folder and one of Betty's model profiles, on this computer or on another one over
+  SSH, and work with the model: its words and thinking as they stream, each tool call with its output (edits shown as
+  differences, and the syntax checks' notes when a file doesn't parse), cards for approvals, questions and plans, the
+  permission mode and effort level, how full the context is, and the reading and writing speeds.
+- **Swarms.** Several agents, each on a computer of your choosing with its own model, working together through a
+  message board that Shannon hosts. A coordinator takes your task, splits it and hands out the pieces; you watch every
+  agent's status, context and recent work, read the board, answer questions put to you, open any agent's whole
+  conversation, and see the files they hand each other. When an agent goes down, stalls or can't reach its model
+  server, the board says so and tells the coordinator, so nobody waits on it. `docs/swarm.md` explains it.
+
+Still to come from the spec: the live preview of pages, voice input, the Running tab for background commands, session
+history and search, the command palette, and the settings screen beyond the palette switch.
+
+## Building and running it
+
+`BUILDING.md` has every step. In short, with Rust, Node.js 20 or newer and Tauri's system libraries installed, and
+Betty on your `PATH`:
+
+```sh
+npm install
+npm run tauri dev       # run it while developing
+npm run tauri build     # a .deb and an AppImage in src-tauri/target/release/bundle/
+```
+
+Shannon finds Betty as `betty` on the `PATH`, then `~/.local/bin/betty` (or the program named in `SHANNON_BETTY`). It
+needs a Betty new enough to list its profiles as JSON (`betty profiles --json`).
 
 ## How it relates to the first Shannon
 

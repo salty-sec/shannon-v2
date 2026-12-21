@@ -1,0 +1,172 @@
+/* Shannon v2. The palettes and the glass come from the first Shannon (MIT): in every palette one colour is the
+   signal you follow (the model at work, what's selected) and one is what needs you (an approval, a question). */
+
+/* ── Palettes ───────────────────────────────────────────────────────────────
+   Each has the same steps of lightness, from the window's ground to its text, in its own hues; Settings › Appearance
+   picks one (data-palette on the root), and the theme (dark or light) picks its half. glow-1..3 are the lights
+   behind the glass. A swatch in Settings (data-swatch) wears a palette's colours inside any other. dev/palettes.py
+   made them and checked their contrast. */
+:root { color-scheme: dark; }
+:root, [data-swatch='signal'] {
+  /* Signal: graphite, cyan to follow, amber for what needs you. */
+  --bg: #0e1014; --bg-elev: #12151b; --bg-raise: #181c24; --bg-input: #151920;
+  --line: #232833; --line-strong: #2f3644; --text: #e6e8ee; --text-dim: #9aa1b1;
+  --text-faint: #7f8799; --accent: #5cd0e6; --accent-strong: #8ae3f2; --signal: #f2b24c;
+  --good: #5cc98d; --bad: #f0736b; --code-bg: #0b0d11; --on-accent: #001a1f;
+  --on-signal: #201301; --glow-1: #0097ac; --glow-2: #4c55bc; --glow-3: #d69727;
+}
+/* Aurora: an indigo night, violet to follow, with teal and rose in its light. */
+:root[data-palette='aurora'], [data-swatch='aurora'] {
+  --bg: #0f0f17; --bg-elev: #131320; --bg-raise: #1a1a2b; --bg-input: #171726;
+  --line: #25253c; --line-strong: #323250; --text: #e6e7f2; --text-dim: #9c9ebf;
+  --text-faint: #8283a8; --accent: #b7a7ff; --accent-strong: #cbc1ff; --signal: #f2b752;
+  --good: #5bcfa2; --bad: #f3717a; --code-bg: #0c0c14; --on-accent: #171229;
+  --on-signal: #201301; --glow-1: #8c67f2; --glow-2: #0db3c1; --glow-3: #da5ab6;
+}
+/* Dusk: plum, a dusty rose to follow, gold for what needs you. */
+:root[data-palette='dusk'], [data-swatch='dusk'] {
+  --bg: #130e14; --bg-elev: #19121b; --bg-raise: #221825; --bg-input: #1e1520;
+  --line: #302234; --line-strong: #402e45; --text: #ece5ee; --text-dim: #ad99b3;
+  --text-faint: #947e9b; --accent: #efafb6; --accent-strong: #fdc8cd; --signal: #f2c06e;
+  --good: #7ecacd; --bad: #ec698e; --code-bg: #100b11; --on-accent: #270c11;
+  --on-signal: #201301; --glow-1: #dc6681; --glow-2: #8951bf; --glow-3: #dda552;
+}
+/* Slate: plain grey and blue, for when colour should keep out of the way. */
+:root[data-palette='slate'], [data-swatch='slate'] {
+  --bg: #0f1012; --bg-elev: #131518; --bg-raise: #191c20; --bg-input: #16191d;
+  --line: #24292e; --line-strong: #31363e; --text: #e6e8eb; --text-dim: #9ca2aa;
+  --text-faint: #818891; --accent: #69b1ff; --accent-strong: #93c5fe; --signal: #f99e42;
+  --good: #50c369; --bad: #f75e54; --code-bg: #0c0d0f; --on-accent: #05172a;
+  --on-signal: #231102; --glow-1: #3a7bcb; --glow-2: #618699; --glow-3: #cb905b;
+}
+/* Cyberpunk: black and signal yellow, cyan for what needs you, neon in the rain. Its light half is ink on yellowed concrete. */
+:root[data-palette='cyberpunk'], [data-swatch='cyberpunk'] {
+  --bg: #0a0a08; --bg-elev: #10100c; --bg-raise: #171711; --bg-input: #13130e;
+  --line: #2a2910; --line-strong: #3d3b17; --text: #f5f2dc; --text-dim: #b8b494;
+  --text-faint: #939074; --accent: #fcee0a; --accent-strong: #fff75e; --signal: #1ef0ff;
+  --good: #58f29c; --bad: #ff4767; --code-bg: #070706; --on-accent: #141200;
+  --on-signal: #001418; --glow-1: #f4e300; --glow-2: #f41f94; --glow-3: #3fe4ec;
+}
+
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: light; }
+  :root, [data-swatch='signal'] {
+    --bg: #f5f4ef; --bg-elev: #edebe4; --bg-raise: #ffffff; --bg-input: #ffffff;
+    --line: #dcd8cd; --line-strong: #c9c4b6; --text: #1b1c20; --text-dim: #4f5462;
+    --text-faint: #646874; --accent: #04788f; --accent-strong: #03657a; --signal: #b0731a;
+    --good: #2c8a56; --bad: #c2433a; --code-bg: #f2f0ea; --on-accent: #ffffff;
+    --on-signal: #150b01; --glow-1: #43bdd3; --glow-2: #a6b3f1; --glow-3: #f4c176;
+  }
+  :root[data-palette='aurora'], [data-swatch='aurora'] {
+    --bg: #f3f3fb; --bg-elev: #eaeaf5; --bg-raise: #ffffff; --bg-input: #ffffff;
+    --line: #d6d6e8; --line-strong: #c1c2d7; --text: #1b1c22; --text-dim: #525268;
+    --text-faint: #666679; --accent: #6e49c6; --accent-strong: #533799; --signal: #af7112;
+    --good: #078661; --bad: #c23c48; --code-bg: #efeff8; --on-accent: #ffffff;
+    --on-signal: #150b01; --glow-1: #a289f8; --glow-2: #65d0dc; --glow-3: #ee95d1;
+  }
+  :root[data-palette='dusk'], [data-swatch='dusk'] {
+    --bg: #fbf2ef; --bg-elev: #f5e8e3; --bg-raise: #ffffff; --bg-input: #ffffff;
+    --line: #e8d3cc; --line-strong: #d7beb5; --text: #1e1b21; --text-dim: #594f66;
+    --text-faint: #6c6478; --accent: #ae5065; --accent-strong: #883e4e; --signal: #b27617;
+    --good: #2b7880; --bad: #be355c; --code-bg: #f8edea; --on-accent: #ffffff;
+    --on-signal: #150b01; --glow-1: #f499a7; --glow-2: #bc97e8; --glow-3: #f2c275;
+  }
+  :root[data-palette='slate'], [data-swatch='slate'] {
+    --bg: #f2f4f7; --bg-elev: #e8ebef; --bg-raise: #ffffff; --bg-input: #ffffff;
+    --line: #d4d9de; --line-strong: #bfc5cc; --text: #1b1c1e; --text-dim: #4f555d;
+    --text-faint: #64696f; --accent: #1964c3; --accent-strong: #114c96; --signal: #b9610f;
+    --good: #1f823a; --bad: #c52c2a; --code-bg: #eef0f3; --on-accent: #ffffff;
+    --on-signal: #170902; --glow-1: #75aef5; --glow-2: #b1d0e0; --glow-3: #f6be8e;
+  }
+  :root[data-palette='cyberpunk'], [data-swatch='cyberpunk'] {
+    --bg: #f4f0cf; --bg-elev: #eae5b8; --bg-raise: #fffce6; --bg-input: #fffce6;
+    --line: #d5cf94; --line-strong: #b9b26a; --text: #15140a; --text-dim: #47442b;
+    --text-faint: #5d5a3c; --accent: #15140a; --accent-strong: #000000; --signal: #006f7d;
+    --good: #00724a; --bad: #c8082f; --code-bg: #efeac2; --on-accent: #fcee0a;
+    --on-signal: #ffffff; --glow-1: #f4e300; --glow-2: #ff65ab; --glow-3: #54e2e9;
+  }
+}
+
+/* ── What follows from a palette ────────────────────────────────────────── */
+/* The colour of the light under the message box: it changes with what the session is doing, and eases across. */
+@property --state {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+:root {
+  /* Washes and hairlines in the palette's colours. */
+  --accent-soft: color-mix(in oklab, var(--accent) 13%, transparent);
+  --accent-line: color-mix(in oklab, var(--accent) 38%, transparent);
+  --signal-soft: color-mix(in oklab, var(--signal) 11%, transparent);
+  --signal-line: color-mix(in oklab, var(--signal) 46%, transparent);
+  --good-soft: color-mix(in oklab, var(--good) 12%, transparent);
+  --bad-soft: color-mix(in oklab, var(--bad) 11%, transparent);
+  --bad-line: color-mix(in oklab, var(--bad) 42%, transparent);
+
+  /* Glass: the palette's surfaces, let through. The panels beside the conversation only tint the light behind them
+     (nothing passes under them, so they blur nothing and cost nothing). The bars the conversation scrolls under, and
+     what floats over it, blur what's behind them. */
+  --glass-panel: color-mix(in oklab, var(--bg-elev) 70%, transparent);
+  --glass-bar: color-mix(in oklab, var(--bg) 62%, transparent);
+  --glass-float: color-mix(in oklab, var(--bg-raise) 82%, transparent);
+  --glass-card: color-mix(in oklab, var(--bg-raise) 58%, transparent);
+  --glass-field: color-mix(in oklab, var(--bg-input) 64%, transparent);
+  --glass-line: color-mix(in oklab, var(--text) 9%, transparent);
+  --glass-line-strong: color-mix(in oklab, var(--text) 17%, transparent);
+  --hover: color-mix(in oklab, var(--text) 6%, transparent);
+  --hover-strong: color-mix(in oklab, var(--text) 11%, transparent);
+  --blur: blur(20px) saturate(160%);
+  /* ...and the lighter blur of the whole window behind a dialog. */
+  --blur-soft: blur(3px);
+  /* How strong the lights behind the glass are. */
+  --light: 1;
+  /* A faint grain (appearance.ts) over the lights, and over the glass that blurs them: a blur smooths the grain away,
+     and the lights' rings come back. */
+  --grain-layer: var(--grain, none) 0 0 / 128px 128px;
+  /* The lit upper edge of a pane. */
+  --edge: inset 0 1px 0 color-mix(in oklab, #fff 7%, transparent);
+  --shadow: var(--edge), 0 8px 24px -8px rgba(0, 0, 0, 0.4);
+  --shadow-float: var(--edge), 0 16px 44px -12px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.25);
+  --shadow-modal: var(--edge), 0 30px 80px -16px rgba(0, 0, 0, 0.75), 0 4px 14px rgba(0, 0, 0, 0.3);
+
+  --radius: 10px;
+  --radius-lg: 14px;
+  /* The conversation's header and the side panel's tabs share a height, so their bottom lines meet. */
+  --bar-h: 48px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font-ui: 'Inter Variable', 'Inter', 'Ubuntu', 'Noto Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', ui-monospace, monospace;
+
+  /* Code, in any palette. */
+  --hl-keyword: #c792ea;
+  --hl-string: #a5d6a7;
+  --hl-number: #f2b24c;
+  --hl-title: #82cfff;
+  --hl-attr: #8ae3f2;
+  --hl-tag: #f78c6c;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --glass-panel: color-mix(in oklab, var(--bg-elev) 64%, transparent);
+    --glass-bar: color-mix(in oklab, var(--bg) 60%, transparent);
+    --glass-float: color-mix(in oklab, var(--bg-raise) 84%, transparent);
+    --glass-card: color-mix(in oklab, var(--bg-raise) 68%, transparent);
+    --glass-field: color-mix(in oklab, var(--bg-input) 74%, transparent);
+    --glass-line: color-mix(in oklab, var(--text) 11%, transparent);
+    --glass-line-strong: color-mix(in oklab, var(--text) 21%, transparent);
+    --hover: color-mix(in oklab, var(--text) 5%, transparent);
+    --hover-strong: color-mix(in oklab, var(--text) 9%, transparent);
+    --light: 0.7;
+    --edge: inset 0 1px 0 color-mix(in oklab, #fff 75%, transparent);
+    --shadow: var(--edge), 0 8px 22px -10px rgba(40, 36, 28, 0.18);
+    --shadow-float: var(--edge), 0 16px 40px -14px rgba(40, 36, 28, 0.28), 0 2px 6px rgba(40, 36, 28, 0.08);
+    --shadow-modal: var(--edge), 0 30px 70px -18px rgba(40, 36, 28, 0.4), 0 4px 12px rgba(40, 36, 28, 0.1);
+    --hl-keyword: #7a3fb8;
+    --hl-string: #2d7a3a;
+    --hl-number: #a3610f;
+    --hl-title: #1f5fa8;
+    --hl-attr: #0b6f84;
+    --hl-tag: #b8462a;
+  }
+}
