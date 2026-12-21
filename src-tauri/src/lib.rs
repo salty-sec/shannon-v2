@@ -2,9 +2,9 @@
 //! of agents with their message board (swarm.rs, board.rs). Everything Betty says reaches the interface as a
 //! `betty-event` (with the session it belongs to); the board's changes arrive as `swarm` events.
 
-mod agent;
-mod board;
-mod swarm;
+pub mod agent;
+pub mod board;
+pub mod swarm;
 
 use agent::{Agent, Launch, Output};
 use serde_json::{Value, json};
@@ -111,7 +111,10 @@ async fn swarm_start(
     if let Some(old) = g.take() {
         old.stop().await;
     }
-    let s = swarm::Swarm::start(app, config).await?;
+    let emit: board::Emit = Arc::new(move |name: &str, payload: Value| {
+        let _ = app.emit(name, payload);
+    });
+    let s = swarm::Swarm::start(emit, config).await?;
     let snap = s.board.snapshot();
     *g = Some(s);
     Ok(snap)
@@ -166,10 +169,11 @@ fn config_file() -> std::path::PathBuf {
         .map(std::path::PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
         .unwrap_or_default()
-        .join("shannon")
+        .join("shannon-v2")
 }
 
-/// Shannon's own settings and the last swarm set up, kept as JSON in ~/.config/shannon.
+/// Shannon's own settings and the last swarm set up, kept as JSON in ~/.config/shannon-v2 (the first Shannon's
+/// settings are in ~/.config/shannon, and stay its own).
 #[tauri::command]
 fn load_config(name: String) -> Value {
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {

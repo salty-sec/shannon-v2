@@ -44,13 +44,14 @@ pub struct Agent {
     child: Arc<Mutex<Option<Child>>>,
 }
 
-/// Shannon's state folder (`~/.local/state/shannon`), where SSH control sockets live.
+/// Shannon's state folder (`~/.local/state/shannon-v2`, apart from the first Shannon's), where SSH control sockets
+/// live.
 pub fn state_dir() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".local/state")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("shannon")
+        .join("shannon-v2")
 }
 
 /// The `betty` program on this computer: `$SHANNON_BETTY`, else `betty` on the PATH, else `~/.local/bin/betty`.
@@ -169,15 +170,14 @@ pub async fn run(host: Option<&str>, script: &str, input: Option<&str>) -> Resul
     }
 }
 
-/// The `betty` program on `host` (its PATH, with `~/.local/bin` added, since SSH's PATH often lacks it).
-fn remote_betty() -> &'static str {
-    r#"PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" betty"#
-}
+/// Put `~/.local/bin` and `~/.cargo/bin` on the PATH of a command run over SSH (a non-interactive SSH shell often
+/// lacks them), so `betty` is found where it's usually installed.
+const REMOTE_PATH: &str = r#"export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH";"#;
 
 /// Betty's profiles on `host` (or here), as `betty profiles --json` lists them.
 pub async fn profiles(host: Option<&str>) -> Result<Value, String> {
     let script = match host {
-        Some(_) => format!("{} profiles --json", remote_betty()),
+        Some(_) => format!("{REMOTE_PATH} betty profiles --json"),
         None => format!("{} profiles --json", sh_quote(&local_betty())),
     };
     let text = run(host, &script, None).await?;
@@ -225,9 +225,8 @@ impl Agent {
                     None => sh_quote(&launch.cwd),
                 };
                 let line = format!(
-                    "cd {} && exec {} {}",
+                    "{REMOTE_PATH} cd {} && exec betty {}",
                     dir,
-                    remote_betty(),
                     words
                         .iter()
                         .map(|w| sh_quote(w))

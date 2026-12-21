@@ -16,7 +16,7 @@ Open **Swarm** in the sidebar. Each row is one agent:
   model server it names must be running on that computer, or the profile must be able to start it.
 - **Work folder**: where the agent works on its computer. It is made if it doesn't exist.
 
-Shannon keeps the last swarm you set up in `~/.config/shannon/swarm.json`.
+Shannon keeps the last swarm you set up in `~/.config/shannon-v2/swarm.json`.
 
 ## How the agents reach each other
 

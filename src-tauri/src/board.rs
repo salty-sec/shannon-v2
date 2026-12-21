@@ -16,7 +16,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
 const MAX_TEXT: usize = 60_000;
@@ -93,27 +92,30 @@ struct Inner {
     activity: HashMap<String, VecDeque<Activity>>,
 }
 
+/// Where the board's and the swarm's events go: the app's window (`swarm`, `betty-event`), or a test's output.
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
 pub struct Board {
     inner: Mutex<Inner>,
-    app: AppHandle,
+    emit: Emit,
     /// Every new message, for the swarm runner to deliver.
     deliver: mpsc::UnboundedSender<Message>,
 }
 
 impl Board {
-    pub fn new(app: AppHandle, deliver: mpsc::UnboundedSender<Message>) -> Arc<Board> {
+    pub fn new(emit: Emit, deliver: mpsc::UnboundedSender<Message>) -> Arc<Board> {
         Arc::new(Board {
             inner: Mutex::new(Inner {
                 next_id: 1,
                 ..Default::default()
             }),
-            app,
+            emit,
             deliver,
         })
     }
 
     fn emit(&self, event: Value) {
-        let _ = self.app.emit("swarm", event);
+        (self.emit)("swarm", event);
     }
 
     /// Put an agent on the board, with the secret its MCP address carries.

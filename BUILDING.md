@@ -46,6 +46,19 @@ npm run typecheck                          # the interface
 cd src-tauri && cargo clippy && cargo fmt --check
 ```
 
+## Running a swarm without the window
+
+The swarm's back end can run on its own, which is how it is tested across machines without clicking through the
+app. Give it a swarm file in the form Shannon keeps (`~/.config/shannon-v2/swarm.json`) and a task for the coordinator:
+
+```sh
+cd src-tauri
+cargo run --example swarm -- ~/.config/shannon-v2/swarm.json "Build a small inventory tool, split across the team..."
+```
+
+It prints the board's messages, each agent's status changes and steps as they happen, and stops when the coordinator
+reports to you (or after `SWARM_MINUTES`, 30 by default).
+
 ## When a step fails
 
 - **"Found version mismatched Tauri packages"**: the npm packages `@tauri-apps/api` and `@tauri-apps/plugin-dialog` must

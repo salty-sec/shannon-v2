@@ -50,6 +50,7 @@ export default function App() {
   const [swarm, setSwarm] = useState<SwarmView>(noSwarm)
   const [palette, setPalette] = useState(() => localStorage.getItem('palette') ?? 'signal')
   const [error, setError] = useState('')
+  const swarmOn = useRef(false)
 
   useEffect(() => {
     document.documentElement.dataset.palette = palette
@@ -74,8 +75,15 @@ export default function App() {
       queue.current.push([s, e])
       if (!frame.current) frame.current = requestAnimationFrame(flush)
     })
-    const off2 = onSwarm((e) => setSwarm((v) => (v.running ? swarmApply(v, e) : v)))
-    api.swarmState().then((s) => s && setSwarm(fromSnapshot(s)))
+    // While a swarm runs (from the moment Start is pressed until Stop), its events are folded in, even ones that
+    // arrive before the snapshot Start returns.
+    const off2 = onSwarm((e) => swarmOn.current && setSwarm((v) => swarmApply(v.running ? v : { ...noSwarm, running: true }, e)))
+    api.swarmState().then((s) => {
+      if (s) {
+        swarmOn.current = true
+        setSwarm(fromSnapshot(s))
+      }
+    })
     api.loadConfig<Partial<NewSessionChoice>>('last-session').then((l) => l && setLast(l))
     return () => {
       off.then((f) => f())
@@ -148,10 +156,22 @@ export default function App() {
           view={swarm}
           convs={convs}
           onStart={async (config: SwarmConfig) => {
-            const snap = await api.swarmStart(config)
-            setSwarm(fromSnapshot(snap))
+            swarmOn.current = true
+            try {
+              const snap = await api.swarmStart(config)
+              // The snapshot is the whole board when Start returned; messages that came in after it are kept.
+              setSwarm((v) => {
+                const s = fromSnapshot(snap)
+                const seen = new Set(s.messages.map((m) => m.id))
+                return { ...s, messages: [...s.messages, ...v.messages.filter((m) => !seen.has(m.id))].sort((a, b) => a.id - b.id) }
+              })
+            } catch (e) {
+              swarmOn.current = false
+              throw e
+            }
           }}
           onStop={async () => {
+            swarmOn.current = false
             await api.swarmStop()
             setSwarm(noSwarm)
           }}

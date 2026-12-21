@@ -9,7 +9,7 @@
 
 use crate::{
     agent::{self, Agent, Launch, Output, sh_quote},
-    board::{self, AgentInfo, Board, Message, Question},
+    board::{self, AgentInfo, Board, Emit, Message, Question},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,7 +18,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot};
 
 /// One agent in a swarm, as the person sets it up.
@@ -75,7 +74,8 @@ the board and gives you tasks there.
   doesn't work.
 - When the whole task is done and checked, put the finished files on the board and post a short report to \"person\":
   what was built, how you checked it, and which board files hold it.
-- Keep messages short and concrete; code and long text go in files.";
+- Keep messages short and concrete; code and long text go in files. Post only when you have work to give, a result,
+  a question or a problem: no thanks or acknowledgements, since every message wakes whoever it goes to.";
 
 const WORKER: &str = "# Your part in a team
 
@@ -89,7 +89,9 @@ tasks there.
 - The others can't see this folder; files from them come through board_get_file.
 - If the task is unclear or can't be done as asked, ask `{coordinator}` (your question tool reaches them) or say so
   with board_post, rather than guessing.
-- After reporting, end your turn. You are woken when the next message arrives for you.";
+- After reporting, end your turn. You are woken when the next message arrives for you.
+- Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
+  whoever it goes to.";
 
 /// An agent while the swarm runs.
 struct Live {
@@ -115,7 +117,9 @@ pub struct Swarm {
     coordinator: String,
     stall: Duration,
     stop_server: Mutex<Option<oneshot::Sender<()>>>,
-    app: AppHandle,
+    emit: Emit,
+    /// Set when the person stops the swarm: agents ending then are stopped, not down.
+    stopping: std::sync::atomic::AtomicBool,
 }
 
 fn session_of(name: &str) -> String {
@@ -123,7 +127,7 @@ fn session_of(name: &str) -> String {
 }
 
 impl Swarm {
-    pub async fn start(app: AppHandle, config: SwarmConfig) -> Result<Arc<Swarm>, String> {
+    pub async fn start(emit: Emit, config: SwarmConfig) -> Result<Arc<Swarm>, String> {
         let coordinators: Vec<&AgentSpec> = config
             .agents
             .iter()
@@ -152,7 +156,7 @@ impl Swarm {
         }
         let coordinator = coordinators[0].name.clone();
         let (deliver, mut delivered) = mpsc::unbounded_channel::<Message>();
-        let board = Board::new(app.clone(), deliver);
+        let board = Board::new(emit.clone(), deliver);
         let (port, stop) = board::serve(board.clone()).await?;
         let swarm = Arc::new(Swarm {
             board: board.clone(),
@@ -161,7 +165,8 @@ impl Swarm {
             coordinator: coordinator.clone(),
             stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
             stop_server: Mutex::new(Some(stop)),
-            app: app.clone(),
+            stopping: std::sync::atomic::AtomicBool::new(false),
+            emit: emit.clone(),
         });
         for spec in &config.agents {
             let key = uuid::Uuid::new_v4().simple().to_string();
@@ -254,7 +259,7 @@ impl Swarm {
                     sh_quote(&spec.workdir)
                 };
                 let script = format!(
-                    "set -e; d=\"$HOME/.local/state/shannon/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{name}.toml\"; \
+                    "set -e; d=\"$HOME/.local/state/shannon-v2/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{name}.toml\"; \
                      cd {wd} && pwd; echo \"$d/{name}.toml\"",
                     name = spec.name
                 );
@@ -339,6 +344,16 @@ impl Swarm {
     }
 
     fn handle(self: &Arc<Self>, name: &str, out: Output) {
+        if self.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            // The person stopped the swarm: what agents say on the way out changes nothing on the board.
+            if let Output::Event(e) = out {
+                (self.emit)(
+                    "betty-event",
+                    json!({"session": session_of(name), "event": e}),
+                );
+            }
+            return;
+        }
         let event = match out {
             Output::Event(e) => e,
             Output::Note(line) => {
@@ -395,9 +410,10 @@ impl Swarm {
                 return;
             }
         };
-        let _ = self.app.emit(
+        let session = session_of(name);
+        (self.emit)(
             "betty-event",
-            json!({"session": session_of(name), "event": event}),
+            json!({"session": session, "event": event.clone()}),
         );
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
         let was_stalled = {
@@ -815,6 +831,8 @@ impl Swarm {
 
     /// Stop every agent and the board.
     pub async fn stop(&self) {
+        self.stopping
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         let names: Vec<String> = self.live.lock().unwrap().keys().cloned().collect();
         for n in &names {
             self.board.update(n, |a| {
