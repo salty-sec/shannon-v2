@@ -196,6 +196,23 @@ fn save_config(name: String, value: Value) -> Result<(), String> {
     std::fs::write(dir.join(format!("{name}.json")), text).map_err(|e| e.to_string())
 }
 
+/// Whether the interface should test itself (SHANNON_SELFTEST=1): it drives a conversation and a swarm through its
+/// own screens, reports each step through `report`, and quits.
+#[tauri::command]
+fn selftest() -> bool {
+    std::env::var("SHANNON_SELFTEST").is_ok_and(|v| v == "1")
+}
+
+#[tauri::command]
+fn report(line: String) {
+    println!("[selftest] {line}");
+}
+
+#[tauri::command]
+fn quit(app: AppHandle, code: i32) {
+    app.exit(code);
+}
+
 #[tauri::command]
 fn home() -> String {
     dirs::home_dir()
@@ -220,6 +237,9 @@ pub fn run() {
             swarm_file,
             load_config,
             save_config,
+            selftest,
+            report,
+            quit,
             home
         ])
         .run(tauri::generate_context!())
