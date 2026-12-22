@@ -32,6 +32,8 @@ const step = (session: string, n: number, read: number, cached: number, wrote: n
 
 async function conversation(s: string, request: string) {
   await ev(s, { type: 'turn_start', turn: 1, text: request })
+  // `?long`: a thought that goes on for about a minute, for trying to read back while it is still coming.
+  if (new URLSearchParams(location.search).has('long')) for (let n = 1; n < 160; n++) await stream(s, 'thinking', `${n}. The tokenizer reads a range such as 1-4 and the parser takes one from its end. `)
   await stream(s, 'thinking', 'The tests fail on the parser. I should read the test output first, then the parser, then fix the off-by-one in the tokenizer. After that there is a page to build.')
   await todo(s, 't0', 0)
   await step(s, 1, 4860, 0, 164)

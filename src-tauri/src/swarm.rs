@@ -10,6 +10,7 @@
 use crate::{
     agent::{self, Agent, Launch, Output},
     board::{self, AgentInfo, Board, Emit, Message, Question},
+    files::Folder,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -67,8 +68,9 @@ board and gives you tasks there.
   separately. Give each worker one clear, self-contained piece with board_assign: what to make, the exact file names,
   the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too, and
   assign it to yourself, so the shared task list shows the whole job.
-- The others can't see your folder, and you can't see theirs. Work moves between computers only as board files
-  (board_put_file, board_get_file).
+- The others can't see your folder, and you can't see theirs. Work moves between computers only as board files:
+  board_put_file with a `path` sends a file from your folder, and board_get_file with `save_as` saves one into it.
+  Neither goes through your context, so never copy a file by reading it and writing it out again.
 - After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
   when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
   over and over.
@@ -90,9 +92,10 @@ reach one another only through the message board: the board_* tools. The coordin
 tasks there.
 
 - Do the task you're given here, in this folder, and check it: run it, run its tests.
-- Hand your work over as board files (board_put_file), named as the task asks, then mark the task done with
-  board_task: what you made, the file names, and how you checked it. `{coordinator}` hears of it at once.
-- The others can't see this folder; files from them come through board_get_file.
+- Hand your work over as board files, named as the task asks (board_put_file with the file's `path`: don't write it
+  out again), then mark the task done with board_task: what you made, the file names, and how you checked it.
+  `{coordinator}` hears of it at once.
+- The others can't see this folder; files from them come through board_get_file (`save_as` puts one in your folder).
 - If the task is unclear, ask `{coordinator}` (your question tool reaches them) rather than guessing. If it can't be
   done, mark it blocked with board_task and say why.
 - After reporting, end your turn. You are woken when the next message arrives for you.
@@ -210,6 +213,11 @@ impl Swarm {
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
         });
+        let s = Arc::downgrade(&swarm);
+        board.with_folders(Arc::new(move |id: &str| {
+            let (host, dir) = s.upgrade()?.place(id)?;
+            Some(Folder { host, dir })
+        }));
         let mut keys = Vec::new();
         for (seat, (id, spec)) in team.iter().enumerate() {
             let key = uuid::Uuid::new_v4().simple().to_string();
@@ -697,31 +705,24 @@ impl Swarm {
             "error" => {
                 let m = s("message");
                 self.board.activity(name, "error", &m);
-                let unreachable = [
-                    "connect",
-                    "refused",
-                    "unreachable",
-                    "timed out",
-                    "503",
-                    "502",
-                    "server",
-                ]
-                .iter()
-                .any(|w| m.to_lowercase().contains(w));
-                if unreachable {
+                let low = m.to_lowercase();
+                let unreachable = ["connect", "refused", "unreach", "timed out", "503", "502"]
+                    .iter()
+                    .any(|w| low.contains(w));
+                if unreachable || low.contains("server") {
                     self.board.update(name, |a| {
                         a.status = "error".into();
                         a.detail = m.chars().take(160).collect();
                     });
-                    self.note(
-                        name,
-                        "error",
-                        &format!(
-                            "{} can't reach its model server ({}). Don't wait for it.",
-                            self.board.called(name),
-                            m.chars().take(200).collect::<String>()
-                        ),
-                    );
+                    let called = self.board.called(name);
+                    let why: String = m.chars().take(200).collect();
+                    let text = if unreachable {
+                        format!("{called} can't reach its model server ({why}). Don't wait for it.")
+                    } else {
+                        // The server is there and said no: that the conversation is too long for it, say.
+                        format!("{called} was stopped by an error: {why}. Don't wait for it.")
+                    };
+                    self.note(name, "error", &text);
                 }
             }
             "turn_end" => self.turn_ended(name, &event),

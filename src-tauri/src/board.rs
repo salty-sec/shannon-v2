@@ -2,6 +2,7 @@
 //! files they hand each other. The agents use it as MCP tools (an HTTP endpoint on 127.0.0.1, one secret address per
 //! agent); the app sees every change as an event, and the swarm runner (swarm.rs) delivers messages to the agents.
 
+use crate::files::Folder;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -13,13 +14,16 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
 
 const MAX_TEXT: usize = 60_000;
 const MAX_FILE: usize = 400_000;
+
+/// A file longer than this, in bytes, is shown with a word on saving it instead: it is a good part of a small context.
+const LONG_FILE: usize = 6_000;
 const ACTIVITY_KEPT: usize = 60;
 
 pub fn now() -> f64 {
@@ -209,11 +213,16 @@ impl Inner {
 /// Where the board's and the swarm's events go: the app's window (`swarm`, `betty-event`), or a test's output.
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
+/// The folder an agent works in, by its id.
+pub type Folders = Arc<dyn Fn(&str) -> Option<Folder> + Send + Sync>;
+
 pub struct Board {
     inner: Mutex<Inner>,
     emit: Emit,
     /// Every new message, for the swarm runner to deliver.
     deliver: mpsc::UnboundedSender<Message>,
+    /// Where the agents work, for handing files over straight from folder to folder.
+    folders: OnceLock<Folders>,
 }
 
 impl Board {
@@ -225,7 +234,20 @@ impl Board {
             }),
             emit,
             deliver,
+            folders: OnceLock::new(),
         })
+    }
+
+    /// Say where the agents work.
+    pub fn with_folders(&self, folders: Folders) {
+        let _ = self.folders.set(folders);
+    }
+
+    fn folder(&self, agent: &str) -> Result<Folder, String> {
+        self.folders
+            .get()
+            .and_then(|f| f(agent))
+            .ok_or_else(|| "Your folder can't be reached from the board.".into())
     }
 
     fn emit(&self, event: Value) {
@@ -476,6 +498,59 @@ impl Board {
         )
     }
 
+    /// A tool call that moves a file between the board and the agent's folder; None for every other call.
+    async fn move_file(&self, agent: &str, name: &str, args: &Value) -> Option<(String, bool)> {
+        let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim();
+        let done = match name {
+            "board_put_file" if !s("path").is_empty() => {
+                self.put_from(agent, s("path"), s("name")).await
+            }
+            "board_get_file" if !s("save_as").is_empty() => {
+                self.save_to(agent, s("name"), s("save_as")).await
+            }
+            _ => return None,
+        };
+        Some(match done {
+            Ok(said) => (said, false),
+            Err(why) => (why, true),
+        })
+    }
+
+    async fn put_from(&self, agent: &str, path: &str, name: &str) -> Result<String, String> {
+        let (content, path) = self.folder(agent)?.read(path, MAX_FILE).await?;
+        let name = match name {
+            "" => path.rsplit('/').next().unwrap_or(&path),
+            n => n,
+        };
+        match self.call(
+            agent,
+            "board_put_file",
+            &json!({"name": name, "content": content}),
+        ) {
+            (said, false) => Ok(said),
+            (why, true) => Err(why),
+        }
+    }
+
+    async fn save_to(&self, agent: &str, name: &str, save_as: &str) -> Result<String, String> {
+        let Some(content) = self.file(name) else {
+            // The usual answer, which lists the files there are.
+            return Err(self.call(agent, "board_get_file", &json!({"name": name})).0);
+        };
+        let (path, replaced) = self.folder(agent)?.write(save_as, &content).await?;
+        Ok(format!(
+            "Saved {name} in your folder as {path}, whole ({} characters, {} lines){}. It isn't shown here: read the \
+             parts you need from the file.",
+            content.chars().count(),
+            content.lines().count(),
+            if replaced {
+                ", in place of the file that was there"
+            } else {
+                ""
+            }
+        ))
+    }
+
     /// One MCP tool call from `agent`: (text, is_error).
     fn call(&self, agent: &str, name: &str, args: &Value) -> (String, bool) {
         let s = |k: &str| {
@@ -711,6 +786,12 @@ impl Board {
             }
             "board_put_file" => {
                 let (fname, content) = (s("name").trim().to_string(), s("content"));
+                if content.is_empty() {
+                    return (
+                        "Give the file's `path` in your folder, or its `content` if it isn't in a file.".into(),
+                        true,
+                    );
+                }
                 if fname.is_empty()
                     || fname.len() > 200
                     || fname.starts_with('/')
@@ -747,6 +828,15 @@ impl Board {
                 )
             }
             "board_get_file" => match self.file(&s("name")) {
+                Some(c) if c.len() > LONG_FILE => (
+                    format!(
+                        "[{} is {} characters long. To have it whole in your folder without reading it all here, call \
+                         board_get_file with save_as.]\n\n{c}",
+                        s("name"),
+                        c.chars().count()
+                    ),
+                    false,
+                ),
                 Some(c) => (c, false),
                 None => {
                     let names: Vec<String> =
@@ -816,17 +906,17 @@ fn tools(person: &str) -> Value {
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
         {"name": "board_watch", "description": "See what one agent has been doing lately: its status, how full its context is, and its recent tool calls, replies and errors. Use it to check on an agent before waiting for it.",
          "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "limit": {"type": "integer", "description": "How many recent entries (default 15)."}}, "required": ["agent"]}, "annotations": ro},
-        {"name": "board_put_file", "description": "Put a text file on the board for the other agents (it replaces a file of the same name). Use it to hand over code or results, then tell whoever needs it with board_post.",
-         "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "A file name, such as \"parser.py\"."}, "content": {"type": "string", "description": "The whole file."}}, "required": ["name", "content"]}},
-        {"name": "board_get_file", "description": "Read a file from the board.",
-         "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}, "annotations": ro},
+        {"name": "board_put_file", "description": "Put a text file on the board for the other agents (it replaces a file of the same name). Give the `path` of a file in your folder and it is sent as it is: don't write it out again. Then tell whoever needs it.",
+         "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The file in your folder, such as \"src/parser.py\"."}, "name": {"type": "string", "description": "What to call it on the board, if not its own file name."}, "content": {"type": "string", "description": "Instead of `path`, for short text that isn't in a file (then give a name)."}}}},
+        {"name": "board_get_file", "description": "Get a file from the board. With `save_as` it goes straight into your folder, whole, however long it is, and isn't shown to you: use that for anything you will run or build on. Without it, the file's text is shown.",
+         "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "The file's name on the board."}, "save_as": {"type": "string", "description": "Where to save it in your folder, such as \"src/parser.py\"."}}, "required": ["name"]}},
         {"name": "board_files", "description": "List the files on the board, with who put each one there.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
     ])
 }
 
 /// Answer one JSON-RPC message from an agent's MCP client; None for a notification.
-fn answer(board: &Board, agent: &str, msg: &Value) -> Option<Value> {
+async fn answer(board: &Board, agent: &str, msg: &Value) -> Option<Value> {
     let id = msg.get("id")?.clone();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let ok = |result: Value| Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
@@ -850,7 +940,10 @@ fn answer(board: &Board, agent: &str, msg: &Value) -> Option<Value> {
                 .unwrap_or("");
             let empty = json!({});
             let args = msg.pointer("/params/arguments").unwrap_or(&empty);
-            let (text, is_error) = board.call(agent, name, args);
+            let (text, is_error) = match board.move_file(agent, name, args).await {
+                Some(moved) => moved,
+                None => board.call(agent, name, args),
+            };
             board.activity(
                 agent,
                 "board",
@@ -879,17 +972,17 @@ async fn mcp(
     };
     board.update(&agent, |a| a.last_heard = now());
     if let Some(batch) = body.as_array() {
-        let out: Vec<Value> = batch
-            .iter()
-            .filter_map(|m| answer(&board, &agent, m))
-            .collect();
+        let mut out = Vec::new();
+        for m in batch {
+            out.extend(answer(&board, &agent, m).await);
+        }
         return if out.is_empty() {
             StatusCode::ACCEPTED.into_response()
         } else {
             Json(Value::Array(out)).into_response()
         };
     }
-    match answer(&board, &agent, &body) {
+    match answer(&board, &agent, &body).await {
         Some(v) => Json(v).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
@@ -970,6 +1063,66 @@ mod tests {
                 .0
                 .contains("1 [done] Write units.py (one)")
         );
+    }
+
+    #[tokio::test]
+    async fn files_go_from_folder_to_folder_without_being_shown() {
+        let (b, _rx) = board();
+        let base = std::env::temp_dir().join(format!("shannon-board-{}", uuid::Uuid::new_v4()));
+        for who in ["lead", "one"] {
+            std::fs::create_dir_all(base.join(who)).unwrap();
+        }
+        let at = base.clone();
+        b.with_folders(Arc::new(move |id: &str| {
+            Some(Folder {
+                host: None,
+                dir: at.join(id).display().to_string(),
+            })
+        }));
+        let code = "function draw() { return 1 }\n".repeat(900);
+        std::fs::write(base.join("one/art.js"), &code).unwrap();
+        let call = async |who: &str, tool: &str, args: Value| {
+            let msg = json!({"id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+            let v = answer(&b, who, &msg).await.unwrap();
+            (
+                v.pointer("/result/content/0/text")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+                v.pointer("/result/isError").unwrap().as_bool().unwrap(),
+            )
+        };
+        let (said, bad) = call("one", "board_put_file", json!({"path": "art.js"})).await;
+        assert!(!bad && said.starts_with("Put art.js"), "{said}");
+        let (said, bad) = call(
+            "lead",
+            "board_get_file",
+            json!({"name": "art.js", "save_as": "game/art.js"}),
+        )
+        .await;
+        assert!(
+            !bad && said.len() < 300 && said.contains("900 lines"),
+            "{said}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("lead/game/art.js")).unwrap(),
+            code
+        );
+        // Shown, a long file comes with a word on saving it.
+        let (said, _) = call("lead", "board_get_file", json!({"name": "art.js"})).await;
+        assert!(said.contains("save_as") && said.ends_with(&code));
+        // Mistakes say what to do.
+        let (said, bad) = call("one", "board_put_file", json!({"name": "x.js"})).await;
+        assert!(bad && said.contains("`path`"), "{said}");
+        let (said, bad) = call(
+            "lead",
+            "board_get_file",
+            json!({"name": "nope.js", "save_as": "nope.js"}),
+        )
+        .await;
+        assert!(bad && said.contains("art.js"), "{said}");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

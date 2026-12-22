@@ -1,9 +1,10 @@
 // A conversation's items: the person's requests, the model's words and thinking, its tool calls (a run of them sits
 // together as steps, with diffs for edits and the checks' notes), and the cards that wait for the person: approvals,
 // questions and plans. The model's to-do list isn't here: it has a place of its own (Tasks.tsx).
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { collapse, lineDiff } from '../diff'
+import { useFollow } from '../follow'
 import { duration, plural, shortPath } from '../format'
 import { highlight, renderMarkdown } from '../markdown'
 import { settings } from '../settings'
@@ -63,8 +64,9 @@ function about(name: string, a: any): string {
     case 'board_task':
       return `${a.id} ${a.status}${a.note ? `: ${str(a.note).split('\n')[0]}` : ''}`
     case 'board_put_file':
+      return str(a.name || a.path)
     case 'board_get_file':
-      return str(a.name)
+      return str(a.name) + (a.save_as ? ` into ${a.save_as}` : '')
     case 'board_watch':
       return str(a.agent)
     default: {
@@ -206,16 +208,17 @@ const Plan = memo(function Plan({ it, answers }: { it: Extract<Item, { kind: 'pl
 const Thinking = memo(function Thinking({ it, live }: { it: Extract<Item, { kind: 'thinking' }>; live: boolean }) {
   const [open, setOpen] = useState<boolean | null>(null)
   const shown = open ?? (live && it.streaming)
-  const box = useRef<HTMLDivElement>(null)
+  const { box, away, on } = useFollow()
+  // Someone reading back through it keeps it open when the thinking ends.
   useEffect(() => {
-    if (it.streaming && box.current) box.current.scrollTop = box.current.scrollHeight
-  })
+    if (away && it.streaming) setOpen(true)
+  }, [away, it.streaming])
   return (
     <div className={`think${shown ? ' open' : ''}${it.streaming ? ' streaming' : ''}`}>
       <button onClick={() => setOpen(!shown)} aria-expanded={shown}>
         <IconChevron size={11} className="chev" /> {it.streaming ? 'Thinking' : 'Thought'} <em>about {Math.max(1, Math.round(it.text.length / 6)).toLocaleString()} words</em>
       </button>
-      {shown && <div ref={box}>{it.text}</div>}
+      {shown && <div ref={box} {...on}>{it.text}</div>}
     </div>
   )
 })
@@ -249,13 +252,8 @@ function one(it: Exclude<Item, ToolItem>, answers: Answers, thinking: string): R
 }
 
 export function Transcript({ c, answers, empty, foot }: { c: Conversation; answers: Answers; empty?: ReactNode; foot?: number }) {
-  const box = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
-  const [away, setAway] = useState(false)
+  const { box, away, toEnd, on } = useFollow()
   const { thinking } = settings.use()
-  useEffect(() => {
-    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
-  })
   // A run of tool calls, with nothing said between them, sits together.
   const rows: ReactNode[] = []
   let run: ToolItem[] = []
@@ -285,12 +283,7 @@ export function Transcript({ c, answers, empty, foot }: { c: Conversation; answe
   flush()
   return (
     <div className="scroll-wrap">
-      <div className="scroll" ref={box} style={{ '--foot': `${foot ?? 0}px` } as React.CSSProperties}
-        onScroll={() => {
-          const b = box.current!
-          stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 90
-          setAway(!stick.current)
-        }}>
+      <div className="scroll" ref={box} {...on} style={{ '--foot': `${foot ?? 0}px` } as React.CSSProperties}>
         <div className="transcript">
           {rows}
           {rows.length === (start > 0 ? 1 : 0) && !c.busy && !c.waiting.length && empty}
@@ -307,7 +300,7 @@ export function Transcript({ c, answers, empty, foot }: { c: Conversation; answe
         </div>
       </div>
       {away && (
-        <button className="to-end" onClick={() => ((stick.current = true), box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' }))}>
+        <button className="to-end" onClick={toEnd}>
           <IconChevron size={13} /> Latest
         </button>
       )}

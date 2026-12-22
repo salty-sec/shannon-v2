@@ -56,7 +56,7 @@ Each agent has these tools for the board, on top of all of Betty's own:
 | `board_read` | Read the messages sent to it, to everyone, and by it. |
 | `board_agents` | Who is on the board: role, computer, model, status, how full each one's context is, and when it was last heard from. |
 | `board_watch` | What one agent has been doing lately: its tool calls, replies and errors. |
-| `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. |
+| `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. A file goes from folder to board to folder as it is (`path`, `save_as`), so no model has to write it out again or make room for it in its context. |
 
 ## When an agent goes down
 

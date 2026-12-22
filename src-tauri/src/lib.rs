@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod board;
+pub mod files;
 pub mod glass;
 pub mod history;
 pub mod machines;

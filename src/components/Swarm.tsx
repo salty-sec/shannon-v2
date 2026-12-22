@@ -4,6 +4,7 @@
 // its own conversation, tasks and context beside all that.
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Activity, type BoardAgent, type BoardMessage, type BoardTask, type SwarmConfig } from '../api'
+import { useFollow } from '../follow'
 import { PREVIEWABLE, ago, clock, plural } from '../format'
 import { highlight } from '../markdown'
 import { settings } from '../settings'
@@ -258,8 +259,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null)
   const { look: { motion }, you } = settings.use()
-  const box = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
+  const { box, on } = useFollow()
   const agents = useMemo(() => inOrder(Object.values(view.agents)), [view.agents])
   const names = useMemo(() => agents.map((a) => a.name), [agents.map((a) => a.name).join('\n')]) // eslint-disable-line react-hooks/exhaustive-deps
   // Changes only when somebody's name does, so the messages aren't all drawn again with every step.
@@ -267,9 +267,6 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
   const tasks = useMemo(() => Object.values(view.tasks), [view.tasks])
   const files = useMemo(() => Object.values(view.files).sort((a, b) => b.ts - a.ts), [view.files])
   const messages = only ? view.messages.filter((m) => m.from === 'person' || m.to === 'person' || m.kind === 'question') : view.messages
-  useEffect(() => {
-    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight
-  })
   if (!view.running) return <SwarmSetup onStart={onStart} />
   const coordinator = agents.find((a) => a.role === 'coordinator')?.name ?? names[0] ?? ''
   const asks = agents.filter((a) => a.question?.to === 'person')
@@ -318,7 +315,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
                 <button role="radio" aria-checked={only} onClick={() => setOnly(true)}>With you</button>
               </div>
             </header>
-            <div className="pane-scroll messages" ref={box} onScroll={(e) => (stick.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 60)}>
+            <div className="pane-scroll messages" ref={box} {...on}>
               {!messages.length && <p className="none"><b>{only ? 'Nothing to or from you yet' : 'Quiet so far'}</b>Give {coordinator ? who(coordinator) : 'the coordinator'} something to do below.</p>}
               {messages.map((m) => {
                 const asker = m.kind === 'question' && m.to === 'person' ? asks.find((a) => a.name === m.from && m.id === [...view.messages].reverse().find((x) => x.kind === 'question' && x.from === a.name)?.id) : undefined
