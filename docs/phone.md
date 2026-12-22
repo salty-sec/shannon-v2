@@ -6,6 +6,8 @@ is a window onto it.
 
 It is an Android app, made for and measured on a Pixel 9a's screen; it needs Android 11 or newer.
 
+<img src="images/phone-question.webp" width="190" alt="A conversation asking whether it may change a file, with Allow, Allow for this session and Deny"> <img src="images/phone-swarm.webp" width="190" alt="The swarm board: messages between you, the coordinator and the workers"> <img src="images/phone-files.webp" width="190" alt="Files the agents sent, with Open, Share and Save"> <img src="images/phone-question-dark.webp" width="190" alt="The same question in the dark theme">
+
 ## How it connects
 
 Shannon on your computer has a **phone link**: a small server that the phone talks to. It is off until you turn it on.
