@@ -65,16 +65,12 @@ export function Top({ title, sub, back, children }: { title: string; sub?: React
 
 /**
  * Says, to a screen reader, what has just changed on the screen. `about` is what the words are about, so that the same
- * words about something new are said again.
- *
- * The short wait is needed. While much changes at once, Android's web view (seen in version 133) can leave the last
- * change out of what a screen reader finds, a question and its buttons for example, until something else changes. This
- * is that something else, once the rest has settled. `dev/emulator_tour.py` checks it.
+ * words about something new are said again. It waits until the change can be found on the screen (see findable.ts).
  */
 export function Say({ text, about }: { text: string; about?: string | number }) {
   const [said, setSaid] = useState('')
   useEffect(() => {
-    const t = setTimeout(() => setSaid((before) => (before === text && text ? text + '\u00a0' : text)), 700)
+    const t = setTimeout(() => setSaid((before) => (before === text && text ? text + '\u00a0' : text)), 900)
     return () => clearTimeout(t)
   }, [text, about])
   return (

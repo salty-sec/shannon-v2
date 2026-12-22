@@ -10,6 +10,7 @@ import { Changes, Details, Session } from './Session'
 import { Settings } from './Settings'
 import { AgentTalk, SwarmScreen } from './SwarmScreen'
 import { useHome } from './useHome'
+import { keepFindable } from './findable'
 
 const TABS = [
   ['#/', 'chat', 'Sessions'],
@@ -35,6 +36,8 @@ export default function App() {
   const h = useHome(open)
   const [error, setError] = useState('')
   const [saves, setSaves] = useState<Saves>({})
+
+  useEffect(() => keepFindable(document.body), [])
 
   // A tapped notification says which screen it was about.
   useEffect(() => {

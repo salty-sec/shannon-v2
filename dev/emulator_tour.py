@@ -285,8 +285,8 @@ def tour(code):
     shell("cmd uimode night no")
     time.sleep(3)
 
-    # With a screen reader on, Android's web view often leaves out what appeared last, such as a question. The app works
-    # around it (Say in src/phone/parts.tsx), so ask a few more times.
+    # With a screen reader on, Android's web view often doesn't find what was added to a page, such as a question. The app
+    # works around it (src/phone/findable.ts), so ask a few more times.
     for n in range(int(os.environ.get("TOUR_QUESTIONS", "4"))):
         tap("Sessions")
         tap("New conversation")
