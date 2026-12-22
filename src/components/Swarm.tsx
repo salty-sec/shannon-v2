@@ -3,21 +3,12 @@
 // (with the board's own notes when an agent goes down or stalls, and questions an agent puts to you); the files
 // they hand each other; and any agent's whole conversation, opened from its card.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type Activity, type AgentSpec, type BoardAgent, type BoardFile, type BoardMessage, type SwarmConfig } from '../api'
+import { api, type Activity, type AgentSpec, type BoardAgent, type SwarmConfig } from '../api'
 import type { Conversation } from '../state'
 import { Bar } from './Gauge'
 import { ProfilePicker } from './NewSession'
 import { Transcript } from './Transcript'
-
-export interface SwarmView {
-  running: boolean
-  agents: Record<string, BoardAgent>
-  messages: BoardMessage[]
-  files: Record<string, BoardFile>
-  activity: Record<string, Activity[]>
-}
-
-export const noSwarm: SwarmView = { running: false, agents: {}, messages: [], files: {}, activity: {} }
+import type { SwarmView } from '../swarm'
 
 const starter = (): SwarmConfig => ({
   stall_minutes: 5,

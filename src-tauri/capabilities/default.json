@@ -3,5 +3,6 @@
   "identifier": "default",
   "description": "What the main window may do: Tauri's core, events, and choosing a folder.",
   "windows": ["main"],
+  "platforms": ["linux", "macOS", "windows"],
   "permissions": ["core:default", "dialog:allow-open"]
 }

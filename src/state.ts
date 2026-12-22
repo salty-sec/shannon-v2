@@ -82,6 +82,9 @@ function updateTool(items: Item[], id: string, f: (t: Extract<Item, { kind: 'too
   return items
 }
 
+/** When an event happened: events read back from Shannon at home carry the time (`at`), live ones happen now. */
+const when = (e: BettyEvent) => (typeof e.at === 'number' ? e.at * 1000 : Date.now())
+
 export function apply(c: Conversation, e: BettyEvent): Conversation {
   switch (e.type) {
     case 'ready':
@@ -92,7 +95,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         effort: e.effort ?? c.effort,
       }
     case 'turn_start':
-      return { ...c, busy: true, since: Date.now(), steps: 0, items: [...settle(c.items), { kind: 'user', id: uid('u'), text: e.text ?? '' }] }
+      return { ...c, busy: true, since: when(e), steps: 0, items: [...settle(c.items), { kind: 'user', id: uid('u'), text: e.text ?? '' }] }
     case 'thinking': {
       const last = c.items[c.items.length - 1]
       if (last?.kind === 'thinking' && last.streaming) {
@@ -141,6 +144,9 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
       }
     case 'plan_ready':
       return { ...c, items: [...settle(c.items), { kind: 'plan', id: e.id, plan: e.plan }] }
+    // Said by Shannon, not Betty: a question or a plan was answered, on this screen or another.
+    case 'answered':
+      return answered(c, e.id, e.answer ?? '')
     case 'mode_changed':
       return { ...c, mode: e.mode }
     case 'effort_changed':
@@ -175,7 +181,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         ...c,
         busy: false,
         progress: undefined,
-        items: [...settle(c.items), { kind: 'turn', id: uid('end'), steps: e.steps ?? c.steps, reason: e.reason, seconds: c.since ? (Date.now() - c.since) / 1000 : 0 }],
+        items: [...settle(c.items), { kind: 'turn', id: uid('end'), steps: e.steps ?? c.steps, reason: e.reason, seconds: c.since ? (when(e) - c.since) / 1000 : 0 }],
       }
     case 'exited':
       return { ...c, busy: false, ended: { code: e.code ?? null, notes: e.notes ?? [] } }

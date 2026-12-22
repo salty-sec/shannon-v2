@@ -13,7 +13,7 @@ export interface Answers {
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v))
 
 /** What a tool call is about, in one line. */
-function about(name: string, a: any): string {
+export function about(name: string, a: any): string {
   if (!a || typeof a !== 'object') return str(a)
   const tool = name.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, '')
   switch (tool) {

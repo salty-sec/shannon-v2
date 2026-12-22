@@ -79,10 +79,42 @@ export interface BoardSnapshot {
 }
 
 export type SwarmEvent =
+  | { type: 'started'; snapshot: BoardSnapshot }
+  | { type: 'stopped' }
   | { type: 'agent'; agent: BoardAgent }
   | { type: 'message'; message: BoardMessage }
   | { type: 'file'; file: BoardFile }
   | { type: 'activity'; agent: string; what: string; text: string; ts: number }
+
+/** A conversation in a line (hub.rs), kept up to date as it goes. `gone` when it was ended. */
+export interface Summary {
+  id: string
+  gone?: boolean
+  title: string
+  cwd: string
+  profile: string
+  host: string
+  mode: string
+  model: string
+  topic: string
+  last: string
+  busy: boolean
+  waiting: { kind: 'approval' | 'question' | 'plan'; id: string; text: string } | null
+  ended: boolean
+  context_used: number
+  context_max: number
+  at: number
+}
+
+/** The phone link as the window shows it (link.rs). */
+export interface LinkState {
+  enabled: boolean
+  listening: boolean
+  error: string
+  port: number
+  addresses: { address: string; name: string; vpn: boolean }[]
+  phones: { id: string; name: string; paired: number }[]
+}
 
 export const api = {
   profiles: (host?: string) => invoke<Profile[]>('profiles', { host: host || null }),
@@ -97,6 +129,10 @@ export const api = {
   swarmFile: (name: string) => invoke<string>('swarm_file', { name }),
   loadConfig: <T>(name: string) => invoke<T | null>('load_config', { name }),
   saveConfig: (name: string, value: unknown) => invoke<void>('save_config', { name, value }),
+  linkState: () => invoke<LinkState>('link_state'),
+  linkEnable: (on: boolean) => invoke<LinkState>('link_enable', { on }),
+  linkCode: () => invoke<string>('link_code'),
+  linkForget: (id: string) => invoke<LinkState>('link_forget', { id }),
   home: () => invoke<string>('home'),
 }
 
@@ -104,3 +140,8 @@ export const onBetty = (f: (session: string, event: BettyEvent) => void): Promis
   listen<{ session: string; event: BettyEvent }>('betty-event', (e) => f(e.payload.session, e.payload.event))
 
 export const onSwarm = (f: (event: SwarmEvent) => void): Promise<UnlistenFn> => listen<SwarmEvent>('swarm', (e) => f(e.payload))
+
+export const onSession = (f: (s: Summary) => void): Promise<UnlistenFn> => listen<Summary>('session', (e) => f(e.payload))
+
+/** A phone was paired. */
+export const onLink = (f: () => void): Promise<UnlistenFn> => listen('link', () => f())

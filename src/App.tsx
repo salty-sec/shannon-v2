@@ -1,10 +1,12 @@
 // Shannon v2: conversations with Betty in the sidebar, the one in view in the middle, and the swarm.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, onBetty, onSwarm, type BettyEvent, type BoardSnapshot, type SwarmConfig, type SwarmEvent } from './api'
+import { api, onBetty, onSession, onSwarm, type BettyEvent, type SwarmConfig } from './api'
 import { NewSession, type NewSessionChoice } from './components/NewSession'
 import { SessionView, type SessionMeta } from './components/SessionView'
-import { Swarm, noSwarm, type SwarmView } from './components/Swarm'
+import { Swarm } from './components/Swarm'
+import { PhoneLink } from './components/PhoneLink'
 import { answered, apply, fresh, type Conversation } from './state'
+import { fromSnapshot, noSwarm, swarmApply, type SwarmView } from './swarm'
 
 const PALETTES: [string, string][] = [
   ['signal', 'Signal'],
@@ -14,31 +16,6 @@ const PALETTES: [string, string][] = [
   ['cyberpunk', 'Cyberpunk'],
 ]
 
-function fromSnapshot(s: BoardSnapshot): SwarmView {
-  return {
-    running: true,
-    agents: Object.fromEntries(s.agents.map((a) => [a.name, a])),
-    messages: s.messages,
-    files: Object.fromEntries(s.files.map((f) => [f.name, f])),
-    activity: s.activity ?? {},
-  }
-}
-
-function swarmApply(v: SwarmView, e: SwarmEvent): SwarmView {
-  switch (e.type) {
-    case 'agent':
-      return { ...v, agents: { ...v.agents, [e.agent.name]: e.agent } }
-    case 'message':
-      return { ...v, messages: [...v.messages, e.message] }
-    case 'file':
-      return { ...v, files: { ...v.files, [e.file.name]: e.file } }
-    case 'activity': {
-      const feed = [...(v.activity[e.agent] ?? []), { ts: e.ts, what: e.what, text: e.text }].slice(-40)
-      return { ...v, activity: { ...v.activity, [e.agent]: feed } }
-    }
-  }
-}
-
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p
 
 export default function App() {
@@ -46,6 +23,7 @@ export default function App() {
   const [convs, setConvs] = useState<Record<string, Conversation>>({})
   const [active, setActive] = useState<string | null>(null)
   const [showNew, setShowNew] = useState(false)
+  const [showPhone, setShowPhone] = useState(false)
   const [last, setLast] = useState<Partial<NewSessionChoice>>({})
   const [swarm, setSwarm] = useState<SwarmView>(noSwarm)
   const [palette, setPalette] = useState(() => localStorage.getItem('palette') ?? 'signal')
@@ -77,7 +55,22 @@ export default function App() {
     })
     // While a swarm runs (from the moment Start is pressed until Stop), its events are folded in, even ones that
     // arrive before the snapshot Start returns.
-    const off2 = onSwarm((e) => swarmOn.current && setSwarm((v) => swarmApply(v.running ? v : { ...noSwarm, running: true }, e)))
+    const off2 = onSwarm((e) => {
+      // A phone can start and stop the swarm too.
+      if (e.type === 'started' || e.type === 'stopped') swarmOn.current = e.type === 'started'
+      else if (!swarmOn.current) return
+      setSwarm((v) => swarmApply(v.running ? v : { ...noSwarm, running: true }, e))
+    })
+    // A conversation that a phone started, or ended.
+    const off3 = onSession((s) => {
+      if (s.gone) {
+        setSessions((l) => l.filter((x) => x.id !== s.id))
+        setActive((a) => (a === s.id ? null : a))
+      } else {
+        setSessions((l) => (l.some((x) => x.id === s.id) ? l : [{ id: s.id, title: s.title, cwd: s.cwd, profile: s.profile, host: s.host, mode: s.mode }, ...l]))
+        setConvs((p) => (p[s.id] ? p : { ...p, [s.id]: fresh(s.mode) }))
+      }
+    })
     api.swarmState().then((s) => {
       if (s) {
         swarmOn.current = true
@@ -88,6 +81,7 @@ export default function App() {
     return () => {
       off.then((f) => f())
       off2.then((f) => f())
+      off3.then((f) => f())
     }
   }, [])
 
@@ -98,7 +92,7 @@ export default function App() {
       const id = await api.startSession({ cwd: c.cwd, profile: c.profile, mode: c.mode, host: c.host })
       const meta: SessionMeta = { id, title: base(c.cwd), cwd: c.cwd, profile: c.profile, host: c.host, mode: c.mode }
       setConvs((p) => ({ ...p, [id]: p[id] ?? fresh(c.mode) }))
-      setSessions((s) => [meta, ...s])
+      setSessions((s) => [meta, ...s.filter((x) => x.id !== id)])
       setActive(id)
       const keep = { host: c.host, cwd: c.cwd, profile: c.profile, mode: c.mode }
       setLast(keep)
@@ -144,6 +138,11 @@ export default function App() {
               </button>
             )
           })}
+        </div>
+        <div className="side-section">
+          <button className="side-item" onClick={() => setShowPhone(true)}>
+            <span className="title">Phone</span>
+          </button>
         </div>
         <div className="side-foot">
           {PALETTES.map(([p, label]) => (
@@ -221,6 +220,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {showPhone && <PhoneLink onClose={() => setShowPhone(false)} />}
       {showNew && <NewSession last={last} onStart={start} onCancel={() => setShowNew(false)} />}
     </div>
   )

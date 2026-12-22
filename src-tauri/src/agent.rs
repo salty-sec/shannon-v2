@@ -25,8 +25,8 @@ pub struct Launch {
     pub profile: String,
     /// More arguments for `betty ask`.
     pub args: Vec<String>,
-    /// A port on this computer that Betty, on another computer, should reach at the same port number there.
-    pub forward_port: Option<u16>,
+    /// Ports on this computer that Betty, on another computer, should reach at the same port numbers there.
+    pub forward_ports: Vec<u16>,
 }
 
 /// What a running Betty process says, line by line, and when it ends.
@@ -69,6 +69,14 @@ pub fn local_betty() -> String {
     dirs::home_dir()
         .map(|h| h.join(".local/bin/betty").display().to_string())
         .unwrap_or_else(|| "betty".into())
+}
+
+/// `~/` at the start of a path on this computer, spelled out.
+pub fn expand_home(p: &str) -> String {
+    match (p.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(h)) => h.join(rest).display().to_string(),
+        _ => p.to_string(),
+    }
 }
 
 /// Quote one word for a POSIX shell.
@@ -198,10 +206,7 @@ impl Agent {
         words.extend(launch.args.iter().cloned());
         let mut cmd = match &launch.host {
             None => {
-                let cwd = match (launch.cwd.strip_prefix("~/"), dirs::home_dir()) {
-                    (Some(rest), Some(h)) => h.join(rest),
-                    _ => PathBuf::from(&launch.cwd),
-                };
+                let cwd = PathBuf::from(expand_home(&launch.cwd));
                 if !cwd.is_dir() {
                     return Err(format!("{} isn't a folder on this computer", cwd.display()));
                 }
@@ -211,7 +216,7 @@ impl Agent {
             }
             Some(host) => {
                 let mut c = ssh(host);
-                if let Some(p) = launch.forward_port {
+                for p in &launch.forward_ports {
                     c.args([
                         "-R",
                         &format!("127.0.0.1:{p}:127.0.0.1:{p}"),

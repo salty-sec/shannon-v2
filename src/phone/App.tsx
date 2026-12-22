@@ -1,0 +1,114 @@
+// Shannon on a phone, in the Quiet look: the conversations and the swarm at home, the files the agents send, and the
+// settings, on four tabs. Screens are addresses (#/session/…), so Android's back gesture works on them.
+import { useEffect, useState } from 'react'
+import { home, phone, onSaved } from './link'
+import { Icon, go, swap } from './parts'
+import { Files, type Saves } from './Files'
+import { Pair } from './Pair'
+import { NewTalk, Sessions } from './Sessions'
+import { Changes, Details, Session } from './Session'
+import { Settings } from './Settings'
+import { AgentTalk, SwarmScreen } from './SwarmScreen'
+import { useHome } from './useHome'
+
+const TABS = [
+  ['#/', 'chat', 'Sessions'],
+  ['#/swarm', 'net', 'Swarm'],
+  ['#/files', 'down', 'Files'],
+  ['#/settings', 'gear', 'Settings'],
+] as const
+
+function useRoute() {
+  const [route, setRoute] = useState(location.hash || '#/')
+  useEffect(() => {
+    const f = () => setRoute(location.hash || '#/')
+    addEventListener('hashchange', f)
+    return () => removeEventListener('hashchange', f)
+  }, [])
+  return route
+}
+
+export default function App() {
+  const route = useRoute()
+  const [, screen = '', id = '', part = ''] = route.split('/').map(decodeURIComponent)
+  const open = screen === 'session' && id ? id : screen === 'swarm' && id ? `swarm:${id}` : null
+  const h = useHome(open)
+  const [error, setError] = useState('')
+  const [saves, setSaves] = useState<Saves>({})
+
+  // A tapped notification says which screen it was about.
+  useEffect(() => {
+    const look = () => {
+      if (!document.hidden) phone.route().then((r) => r && go(r.replace(/^#/, '')))
+    }
+    look()
+    document.addEventListener('visibilitychange', look)
+    const off = onSaved((s) => setSaves((v) => ({ ...v, [s.id]: s.uri ? { uri: s.uri } : { error: s.error ?? 'It was not saved.' } })))
+    return () => {
+      document.removeEventListener('visibilitychange', look)
+      off.then((f) => f())
+    }
+  }, [])
+  useEffect(() => setError(''), [route])
+
+  if (!h.link) return null
+  if (!h.link.paired) return <Pair why={h.link.why} onPaired={h.setLink} />
+
+  const attempt = (p: Promise<unknown>) => {
+    setError('')
+    p.catch((e) => setError(String(e)))
+  }
+  const send = (session: string, message: Record<string, unknown>) => attempt(home.send(session, message))
+  const summary = h.known.sessions[id]
+  const offline = h.link.status !== 'connected'
+
+  let body
+  if (screen === 'new') body = <NewTalk last={h.known.last} offline={offline} />
+  else if (screen === 'session' && part === 'changes') body = <Changes c={h.talk} session={id} saves={saves} setSaves={setSaves} />
+  else if (screen === 'session' && part === 'details') body = <Details s={summary} c={h.talk} send={(m) => send(id, m)} end={() => attempt(home.end(id).then(() => swap('#/')))} />
+  else if (screen === 'session') body = <Session s={summary} c={h.talk} known={h.known.loaded} send={(m) => send(id, m)} offline={offline} />
+  else if (screen === 'swarm' && id) body = <AgentTalk name={id} agent={h.known.swarm.agents[id]} c={h.talk} />
+  else if (screen === 'swarm') body = <SwarmScreen known={h.known} offline={offline} attempt={attempt} />
+  else if (screen === 'files') body = <Files known={h.known} saves={saves} setSaves={setSaves} forget={h.forgetFile} />
+  else if (screen === 'settings') body = <Settings link={h.link} setLink={h.setLink} />
+  else body = <Sessions known={h.known} />
+
+  const tab = !id && screen !== 'new'
+  const waiting = Object.values(h.known.sessions).filter((s) => s.waiting).length
+  return (
+    <div className="phone">
+      {offline && (
+        <button className="offline" onClick={() => phone.retry()}>
+          <span className="grow" role="status">
+            {h.link.status === 'connecting' ? `Connecting to ${h.link.computer}…` : h.link.why || 'Not connected.'}
+          </span>
+          {h.link.status === 'offline' && <b>Try again</b>}
+        </button>
+      )}
+      {error && (
+        <button className="offline bad" role="alert" onClick={() => setError('')}>
+          <span className="grow">{error}</span>
+          <b>Close</b>
+        </button>
+      )}
+      {body}
+      {tab && (
+        <nav className="tabs" aria-label="Main">
+          {TABS.map(([to, icon, label]) => {
+            const here = to === '#/' ? screen === '' : to === `#/${screen}`
+            const n = to === '#/' ? waiting : 0
+            return (
+              <button key={to} className={here ? 'here' : ''} aria-current={here ? 'page' : undefined} onClick={() => !here && swap(to)}>
+                <span className="pip">
+                  <Icon name={icon} size={20} />
+                  {n > 0 && <i aria-label={`${n} waiting for you`}>{n}</i>}
+                </span>
+                {label}
+              </button>
+            )
+          })}
+        </nav>
+      )}
+    </div>
+  )
+}
