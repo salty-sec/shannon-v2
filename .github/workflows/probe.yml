@@ -1,0 +1,127 @@
+name: probe
+on:
+  push:
+    branches: [phone-a11y-probe]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apk:
+    name: Phone app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # A key of the maintainers' own, when the repository has one in its secrets, so that updates install over each
+      # other. Pull requests from forks never see it.
+      - name: The signing key, if there is one
+        if: env.KEYSTORE != ''
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/shannon.jks"
+          echo "SHANNON_KEYSTORE=$RUNNER_TEMP/shannon.jks" >> "$GITHUB_ENV"
+      # The runner comes with Android's SDK and NDK. arm64 is for phones, x86_64 for the emulator.
+      - name: Build
+        env:
+          SHANNON_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --split-per-abi --target x86_64
+          cd src-tauri/gen/android/app/build/outputs/apk
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp "$(find . -name '*x86_64*release*.apk')" "$RUNNER_TEMP/apk/shannon-phone-emulator.apk"
+          ls -l "$RUNNER_TEMP/apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-apk
+          path: ${{ runner.temp }}/apk/shannon-phone-emulator.apk
+          retention-days: 1
+
+  emulator:
+    needs: [apk]
+    name: Phone app on an emulator
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    env:
+      # What a Pixel 9a runs. Its screen below is the Pixel's in points (411 by 923) at two thirds of its pixels, which
+      # is far quicker to draw without a graphics card.
+      IMAGE: system-images;android-36;google_apis;x86_64
+      ANDROID_AVD_HOME: /home/runner/avd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          pattern: shannon-linux-debug
+          merge-multiple: true
+          run-id: 51164729168
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          name: probe-apk
+      - name: Let the emulator use the processor's virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: An emulator with the Pixel 9a's screen
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # The image is large, and the download is sometimes cut off.
+          for _ in 1 2 3; do
+            "$tools/sdkmanager" emulator platform-tools "$IMAGE" < /dev/null | grep -v '%' || true
+            [ -e "$ANDROID_HOME/${IMAGE//;//}/system.img" ] && break
+          done
+          echo no | "$tools/avdmanager" create avd --name pixel9a --package "$IMAGE" --device pixel_6
+          printf 'hw.lcd.width=720\nhw.lcd.height=1616\nhw.lcd.density=280\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/pixel9a.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pixel9a -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics > emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          # It goes on settling in for a while after it says it has started.
+          sleep 45
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+        timeout-minutes: 12
+      - name: Tauri's system libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libxdo3
+      - name: Through its screens
+        run: |
+          chmod +x built/shannon
+          SHIFT=${{ matrix.n }} python3 -u dev/probe.py built/shannon built/shannon-phone-emulator.apk pictures
+        timeout-minutes: 25
+      - name: What the phone's log said
+        if: failure()
+        run: adb logcat -d | grep -iE 'shannon|AndroidRuntime|RustStdoutStderr|chromium' | tail -200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-pictures-${{ matrix.n }}
+          path: pictures
+      - name: Pictures in the log
+        if: always()
+        run: |
+          command -v convert > /dev/null || sudo apt-get install -y --no-install-recommends imagemagick > /dev/null
+          for f in pictures/*.png; do
+            convert "$f" -quality 85 small.webp
+            echo "PICTURE $(basename "$f" .png)"; base64 -w 16000 small.webp; echo "END"
+          done

@@ -74,6 +74,7 @@ export function Top({ title, sub, back, children }: { title: string; sub?: React
 export function Say({ text, about }: { text: string; about?: string | number }) {
   const [said, setSaid] = useState('')
   useEffect(() => {
+    if ('SW'.includes((window as any).V)) setSaid('')
     const t = setTimeout(() => setSaid((before) => (before === text && text ? text + '\u00a0' : text)), 700)
     return () => clearTimeout(t)
   }, [text, about])

@@ -61,6 +61,8 @@ export default function App() {
   const send = (session: string, message: Record<string, unknown>) => attempt(home.send(session, message))
   const summary = h.known.sessions[id]
   const offline = h.link.status !== 'connected'
+  const V = /variant([A-Z])/.exec(summary?.topic ?? '')?.[1] ?? 'P'
+  ;(window as any).V = V
 
   let body
   if (screen === 'new') body = <NewTalk last={h.known.last} offline={offline} />
@@ -76,7 +78,8 @@ export default function App() {
   const tab = !id && screen !== 'new'
   const waiting = Object.values(h.known.sessions).filter((s) => s.waiting).length
   return (
-    <div className="phone">
+    <div className={'phone v' + V} role={V === 'Q' || V === 'R' || V === 'W' ? 'group' : undefined}>
+      <Settle V={V} />
       <Say {...news(h.known, screen, id, part)} />
       {offline && (
         <button className="offline" onClick={() => phone.retry()}>
@@ -134,4 +137,24 @@ function news(known: ReturnType<typeof useHome>['known'], screen: string, id: st
   if (screen === 'new') return { text: 'Screen for a new conversation' }
   const n = Object.values(known.sessions).filter((s) => s.waiting).length
   return { text: 'Sessions screen' + (n ? `, ${n} waiting for you` : '') }
+}
+
+// Once things have settled, changes something about the containers themselves.
+function Settle({ V }: { V: string }) {
+  useEffect(() => {
+    if (V !== 'R' && V !== 'W') return
+    let t = 0
+    let n = 0
+    const poke = () => {
+      n++
+      for (const e of document.querySelectorAll('.phone, .talk, .talk > .block:last-child')) e.setAttribute('aria-label', n % 2 ? 'Shannon' : 'Shannon ')
+    }
+    const m = new MutationObserver(() => {
+      clearTimeout(t)
+      t = window.setTimeout(poke, 500)
+    })
+    m.observe(document.querySelector('.phone')!, { childList: true, characterData: true, subtree: true })
+    return () => (clearTimeout(t), m.disconnect())
+  }, [V])
+  return null
 }

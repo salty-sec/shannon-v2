@@ -301,6 +301,8 @@ export function Talk({ c, who, answers, empty }: { c: Conversation; who: string;
   return (
     <div
       className="scroll talk"
+      role={(window as any).V === 'Q' ? 'log' : 'RW'.includes((window as any).V) ? 'group' : undefined}
+      aria-live={(window as any).V === 'Q' ? 'off' : undefined}
       ref={box}
       onScroll={() => {
         const b = box.current!
@@ -360,7 +362,7 @@ export function Talk({ c, who, answers, empty }: { c: Conversation; who: string;
           }
         }
         return (
-          <div className="block" key={b.key}>
+          <div className="block" key={b.key} role={'QRW'.includes((window as any).V) ? 'group' : undefined}>
             {head}
             {body}
           </div>
