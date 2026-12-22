@@ -8,18 +8,20 @@ import type { Picture } from './components/Composer'
 import { Home, type Start } from './components/Home'
 import { Confirm } from './components/Menu'
 import { Panel } from './components/Panel'
+import { ServerQuestion } from './components/Servers'
 import { SessionView, type SessionMeta } from './components/SessionView'
 import { Settings } from './components/Settings'
 import { Sidebar, type SavedHere } from './components/Sidebar'
 import { Swarm } from './components/Swarm'
 import { Edges, TitleBar } from './components/TitleBar'
-import { IconChat, IconGauge, IconGear, IconHome, IconPalette, IconPanelRight, IconSidebar, IconSwarm, IconX } from './components/icons'
+import { IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconSidebar, IconSwarm, IconX } from './components/icons'
 import { ago, titleOf } from './format'
 import { look, machines, pick } from './machines'
 import { changeLook, machineName, settings } from './settings'
+import { using, wantStart, wantStop } from './servers'
 import { chime } from './sound'
 import { answered, apply, fresh, fromLog, type Conversation } from './state'
-import { fromSnapshot, merge, noSwarm, swarmApply, type SwarmView } from './team'
+import { fromSnapshot, merge, naming, noSwarm, swarmApply, type SwarmView } from './team'
 import { dismiss, openPanel, openSettings, say, ui } from './ui'
 
 /** Get the person's attention, when Shannon isn't what they're looking at. */
@@ -83,7 +85,10 @@ export default function App() {
     const off2 = onSwarm((e) => {
       if (!swarmOn.current) return
       setSwarm((v) => swarmApply(v.running ? v : { ...noSwarm, running: true }, e))
-      if (e.type === 'message' && e.message.to === 'person') call(e.message.kind === 'question' ? `${e.message.from} has a question for you` : `${e.message.from} wrote to you`, e.message.text.slice(0, 200))
+      if (e.type === 'message' && e.message.to === 'person') {
+        const from = naming(now.current.swarm.agents, '')(e.message.from)
+        call(e.message.kind === 'question' ? `${from} has a question for you` : `${from} wrote to you`, e.message.text.slice(0, 200))
+      }
     })
     void api.swarmState().then((s) => {
       if (!s) return
@@ -116,6 +121,21 @@ export default function App() {
     return () => void (gone = true)
   }, [up, ended])
 
+  // Whose model would go if a server were stopped: the conversations and the swarm's agents that use it.
+  useEffect(() => {
+    using.by = (host, servers) => {
+      const { sessions, swarm } = now.current
+      const uses = (h: string, profile: string) => {
+        const p = machines.get()[h]?.profiles.find((x) => x.name === profile || x.display === profile)
+        return h === host && !!p && servers.some((s) => s.base_url === p.base_url)
+      }
+      return [
+        ...(swarm.running ? Object.values(swarm.agents) : []).filter((a) => a.status !== 'stopped' && a.status !== 'down' && uses(a.host, a.profile)).map((a) => `${a.called} (in the swarm)`),
+        ...sessions.filter((s) => s.live && uses(s.host, s.profile)).map((s) => `“${s.title}”`),
+      ]
+    }
+  }, [])
+
   const send = useCallback((id: string, message: Record<string, unknown>) => void api.send(id, message).catch((e) => say(String(e))), [])
 
   const request = useCallback((id: string, text: string, pictures: Picture[]) => {
@@ -131,7 +151,7 @@ export default function App() {
         setMissing({ start: s, go: () => void begin(s, text, pictures, true) })
         return setStarting(false)
       }
-      const id = await api.startSession({ cwd: s.cwd, profile: s.profile, mode: s.mode, host: s.host })
+      const id = await api.startSession({ cwd: s.cwd, profile: s.profile, mode: s.mode, host: s.host, person: settings.get().you })
       const p = machines.get()[s.host]?.profiles.find((x) => x.name === s.profile)
       setSessions((all) => [{ id, title: titleOf(text || 'Pictures'), cwd: s.cwd, profile: p?.display ?? s.profile, host: s.host, mode: s.mode, live: true, sees: p?.vision }, ...all])
       setConvs((all) => ({ ...all, [id]: { ...(all[id] ?? fresh(s.mode)), mode: s.mode } }))
@@ -173,7 +193,7 @@ export default function App() {
     try {
       const old = now.current.convs[meta.id] ?? fresh()
       const mode = old.mode || meta.mode
-      const id = await api.startSession({ cwd: meta.cwd, profile: p.name, mode, host: meta.host, resume: meta.saved })
+      const id = await api.startSession({ cwd: meta.cwd, profile: p.name, mode, host: meta.host, resume: meta.saved, person: settings.get().you })
       // Its Betty may have spoken already: what it said goes after what was there.
       setConvs(({ [meta.id]: _, ...all }) => {
         const since = all[id]
@@ -197,7 +217,7 @@ export default function App() {
   const startSwarm = async (config: SwarmConfig, task: string) => {
     swarmOn.current = true
     try {
-      const snap = fromSnapshot(await api.swarmStart(config))
+      const snap = fromSnapshot(await api.swarmStart({ ...config, person: settings.get().you }))
       setSwarm((v) => merge(snap, v))
       const lead = config.agents.find((a) => a.role === 'coordinator') ?? config.agents[0]
       if (task) await api.swarmPost(lead.name, task)
@@ -207,6 +227,13 @@ export default function App() {
       throw e
     }
   }
+  // A new name for the person reaches a swarm at work once they've finished typing it.
+  useEffect(() => {
+    if (!swarm.running) return
+    const t = setTimeout(() => void api.swarmRename('person', conf.you.trim()).catch(() => {}), 1500)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conf.you])
   const stopSwarm = async () => {
     swarmOn.current = false
     await api.swarmStop().catch((e) => say(String(e)))
@@ -263,9 +290,16 @@ export default function App() {
     }
     list.push(
       { id: 'settings', group: 'Shannon', title: 'Settings', keys: ['Ctrl', ','], icon: <IconGear size={15} />, keywords: 'preferences options', run: () => openSettings('look') },
+      { id: 'you', group: 'Shannon', title: 'You and your voice', icon: <IconMic size={15} />, keywords: 'name called microphone speech dictate talk', run: () => openSettings('you') },
       { id: 'computers', group: 'Shannon', title: 'Computers and models', icon: <IconGear size={15} />, keywords: 'ssh add machine server', run: () => openSettings('computers') },
       { id: 'sidebar', group: 'Shannon', title: ui.sidebar.get() ? 'Hide the sidebar' : 'Show the sidebar', keys: ['Ctrl', 'B'], icon: <IconSidebar size={15} />, run: () => ui.sidebar.set(!ui.sidebar.get()) },
     )
+    // Every model that can be started or stopped from here.
+    for (const m of conf.machines)
+      for (const p of machines.get()[m.host]?.profiles ?? []) {
+        const act = p.up === false && p.server?.start ? 'Start' : p.up && p.server?.stop ? 'Stop' : ''
+        if (act) list.push({ id: `m-${m.host}-${p.name}`, group: 'Models', title: `${act} ${p.display ?? p.name}`, hint: m.name, icon: <IconPower size={15} />, keywords: 'server run', run: () => (act === 'Start' ? wantStart : wantStop)(m.host, p) })
+      }
     for (const [id, name, what] of PALETTES) list.push({ id: `p-${id}`, group: 'Palette', title: name, hint: what, swatch: id, current: conf.look.palette === id, keywords: 'colour color theme', run: () => changeLook({ palette: id }) })
     for (const [id, name] of [['clear', 'Clear glass'], ['frosted', 'Frosted glass'], ['solid', 'No glass']] as const) list.push({ id: `g-${id}`, group: 'Glass', title: name, icon: <IconPalette size={15} />, current: conf.look.glass === id, keywords: 'transparent see-through', run: () => changeLook({ glass: id }) })
     for (const [id, name] of [['dark', 'Dark theme'], ['light', 'Light theme'], ['auto', 'Theme as the system']] as const) list.push({ id: `t-${id}`, group: 'Theme', title: name, icon: <IconPalette size={15} />, current: conf.look.theme === id, run: () => changeLook({ theme: id }) })
@@ -317,6 +351,7 @@ export default function App() {
         )}
       </div>
       {dialog === 'settings' && <Settings />}
+      <ServerQuestion />
       {dialog === 'commands' && <CommandPalette commands={commands} onClose={() => ui.dialog.set(null)} />}
       {missing && (
         <Confirm title="Make this folder?" action="Make it and start" danger={false} onCancel={() => setMissing(null)} onConfirm={() => (setMissing(null), missing.go())}

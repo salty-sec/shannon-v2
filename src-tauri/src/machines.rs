@@ -70,21 +70,57 @@ pub async fn server(host: Option<&str>, profile: &str, action: &str) -> Result<S
         return Err("Start, stop or status.".into());
     }
     let betty = agent::betty_on(host);
-    let script = format!("{betty} server {action} -p {} 2>&1", sh_quote(profile));
-    agent::run_for(
-        host,
-        &script,
-        None,
-        std::time::Duration::from_secs(960),
-        false,
-    )
-    .await
-    .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+    // Its exit code goes first, so that all it said comes back when it couldn't, not just the last line.
+    let script = format!(
+        "said=$({betty} server {action} -p {} 2>&1); echo $?; printf '%s' \"$said\"",
+        sh_quote(profile)
+    );
+    let limit = std::time::Duration::from_secs(960);
+    let out = agent::run_for(host, &script, None, limit, false).await?;
+    let out = String::from_utf8_lossy(&out);
+    let (code, said) = out.split_once('\n').unwrap_or(("1", ""));
+    let said = plainly(said);
+    if code.trim() == "0" {
+        Ok(said)
+    } else {
+        Err(if said.is_empty() {
+            "It failed, and didn’t say why.".into()
+        } else {
+            said
+        })
+    }
+}
+
+/// What Betty said, without what only matters in a terminal (which profile it read, what it had started by then).
+fn plainly(said: &str) -> String {
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|l| {
+            !l.starts_with("betty: using the profile in ")
+                && !l.starts_with("Started the model server (process ")
+        })
+        .map(|l| l.strip_prefix("betty: ").unwrap_or(l))
+        .collect();
+    let said = lines.join("\n");
+    let mut letters = said.trim().chars();
+    letters
+        .next()
+        .map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::at_home;
+    use super::{at_home, plainly};
+
+    #[test]
+    fn a_failed_start_is_told_plainly() {
+        let said = "betty: using the profile in /p/big.toml\nStarted the model server (process 12); its output goes to \
+                    /s/big.log.\nbetty: the model server couldn't be started: it exited. The end of its log:\n  out of memory\n";
+        assert_eq!(
+            plainly(said),
+            "The model server couldn't be started: it exited. The end of its log:\n  out of memory"
+        );
+    }
 
     #[test]
     fn knows_the_local_network_from_the_internet() {

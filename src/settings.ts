@@ -1,7 +1,7 @@
 // The person's settings: how Shannon looks, their computers, and what conversations start with. Kept by the back end in
 // ~/.config/shannon-v2/settings.json; a copy of the look in the window's own storage lets it come up in the right
 // colours before the file has been read.
-import { api, type SwarmConfig } from './api'
+import { api, type SwarmConfig, type VoiceConfig } from './api'
 import { store } from './store'
 
 export type Palette = 'signal' | 'aurora' | 'dusk' | 'slate' | 'cyberpunk'
@@ -29,6 +29,9 @@ export interface Machine {
 
 export interface Settings {
   look: Look
+  /** What the person wants to be called; the models are told it. */
+  you: string
+  voice: VoiceConfig
   machines: Machine[]
   /** The model's thinking in a conversation: open while it streams, always folded, or left out. */
   thinking: 'live' | 'folded' | 'hidden'
@@ -42,6 +45,8 @@ export interface Settings {
 export const DEFAULT_LOOK: Look = { palette: 'signal', theme: 'auto', glass: 'clear', glow: 100, text: 14, motion: true }
 const DEFAULTS: Settings = {
   look: DEFAULT_LOOK,
+  you: '',
+  voice: { url: '', start: '', stop: '', model: '' },
   machines: [{ name: 'This computer', host: '' }],
   thinking: 'live',
   companion: 'snail',
@@ -78,7 +83,7 @@ export async function loadSettings() {
   const saved = await api.loadConfig<Partial<Settings>>('settings')
   if (saved) {
     const machines = saved.machines?.length ? saved.machines : DEFAULTS.machines
-    settings.set({ ...DEFAULTS, ...saved, machines, look: { ...DEFAULT_LOOK, ...saved.look } })
+    settings.set({ ...DEFAULTS, ...saved, machines, look: { ...DEFAULT_LOOK, ...saved.look }, voice: { ...DEFAULTS.voice, ...saved.voice } })
     return
   }
   const swarm = await api.loadConfig<SwarmConfig>('swarm')

@@ -1,8 +1,11 @@
-// The message box: words, pictures (attached, pasted or dropped), Betty's slash commands, and under them whatever the
-// place it's in wants (the permission mode, the effort, the model...). Enter sends; Shift+Enter starts a line.
+// The message box: words (typed, or said into the microphone), pictures (attached, pasted or dropped), Betty's slash
+// commands, and under them whatever the place it's in wants (the permission mode, the effort, the model...). Enter
+// sends; Shift+Enter starts a line; Ctrl+M listens.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { settings } from '../settings'
 import { say } from '../ui'
-import { IconPaperclip, IconSend, IconStop, IconX } from './icons'
+import { IconMic, IconPaperclip, IconSend, IconStop, IconX } from './icons'
+import { VoiceStrip, useVoice } from './Mic'
 
 export interface Picture {
   media_type: string
@@ -68,6 +71,32 @@ export function Composer({ busy = false, disabled = false, placeholder, sees = f
   const [over, setOver] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const files = useRef<HTMLInputElement>(null)
+  /** Where the cursor goes once words have been put in. */
+  const caret = useRef<number | null>(null)
+  const hasVoice = !!settings.use().voice.url.trim()
+  // What was said goes in where the cursor is, with a space on either side where one is wanted.
+  const voice = useVoice((said) => {
+    const t = box.current
+    const [a, b] = [t?.selectionStart ?? text.length, t?.selectionEnd ?? text.length]
+    const before = text.slice(0, a)
+    const after = text.slice(b)
+    const put = (before && !/\s$/.test(before) ? ' ' : '') + said + (after && !/^\s/.test(after) ? ' ' : '')
+    caret.current = a + put.length
+    setText(before + put + after)
+    t?.focus()
+  })
+  const mic = useRef(voice.press)
+  mic.current = voice.press
+  useEffect(() => {
+    if (disabled) return
+    const keys = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'm' || document.querySelector('.modal-backdrop')) return
+      e.preventDefault()
+      void mic.current()
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  }, [disabled])
 
   useEffect(() => {
     if (!draft) return
@@ -82,6 +111,8 @@ export function Composer({ busy = false, disabled = false, placeholder, sees = f
     if (!t) return
     t.style.height = 'auto'
     t.style.height = `${Math.min(t.scrollHeight, 260)}px`
+    if (caret.current !== null) t.setSelectionRange(caret.current, caret.current)
+    caret.current = null
   }, [text])
 
   const add = async (list: Iterable<File>) => {
@@ -141,12 +172,13 @@ export function Composer({ busy = false, disabled = false, placeholder, sees = f
           ))}
         </div>
       )}
-      <textarea ref={box} rows={1} value={text} disabled={disabled} placeholder={placeholder} aria-label="Message" spellCheck
+      <textarea ref={box} rows={1} value={text} disabled={disabled} placeholder={voice.on ? (voice.state === 'listening' ? 'Listening…' : '') : placeholder} aria-label="Message" spellCheck
         onChange={(e) => (setText(e.target.value), setAt(0))} onKeyDown={onKey}
         onPaste={(e) => {
           const pasted = [...e.clipboardData.files]
           if (pasted.length) (e.preventDefault(), void add(pasted))
         }} />
+      {voice.on ? <VoiceStrip onDone={() => void voice.done()} onDrop={voice.drop} /> : (
       <div className="composer-row">
         <div className="composer-tools">
         {sees && (
@@ -156,9 +188,11 @@ export function Composer({ busy = false, disabled = false, placeholder, sees = f
         {tools}
         </div>
         {end}
+        <button className={`icon-btn mic${hasVoice ? '' : ' unset'}`} disabled={disabled} title={hasVoice ? 'Talk instead of typing (Ctrl+M)' : 'Voice input: say where your speech server is'} aria-label="Voice input" onClick={() => void voice.press()}><IconMic /></button>
         {busy && onStop && <button className="send stop" title="Stop (Esc)" aria-label="Stop" onClick={onStop}><IconStop size={16} /></button>}
         {(!busy || text.trim()) && <button className="send" title={busy ? 'Send when this turn ends' : 'Send (Enter)'} aria-label="Send" disabled={disabled || (!text.trim() && !pictures.length)} onClick={send}><IconSend size={16} /></button>}
       </div>
+      )}
     </div>
   )
 }

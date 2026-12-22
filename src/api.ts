@@ -48,11 +48,16 @@ export interface AgentSpec {
 
 export interface SwarmConfig {
   agents: AgentSpec[]
+  /** What the person wants to be called. */
+  person?: string
   stall_minutes: number
 }
 
 export interface BoardAgent {
+  /** What Shannon knows it by; what everyone calls it, which can change; and its place in the team. */
   name: string
+  called: string
+  seat: number
   role: string
   machine: string
   model: string
@@ -63,6 +68,9 @@ export interface BoardAgent {
   last_heard: number
   question: { id: string; text: string; options: string[]; to: string } | null
   session: string
+  /** Where it runs (its computer's SSH destination, empty for this one), and with which profile. */
+  host: string
+  profile: string
 }
 
 export interface BoardMessage {
@@ -71,7 +79,7 @@ export interface BoardMessage {
   from: string
   to: string
   text: string
-  kind: 'message' | 'system' | 'question' | 'answer' | 'task'
+  kind: 'message' | 'system' | 'note' | 'question' | 'answer' | 'task'
   task?: number
 }
 
@@ -116,6 +124,15 @@ export type SwarmEvent =
   | { type: 'task'; task: BoardTask }
   | { type: 'activity'; agent: string; what: string; text: string; ts: number }
 
+/** The speech-to-text server that writes down what's said into the microphone. */
+export interface VoiceConfig {
+  /** Its address; empty when voice input isn't set up. */
+  url: string
+  start: string
+  stop: string
+  model: string
+}
+
 export const api = {
   /** A computer's profiles, with which servers answer. SSH asks for a password only with `ask` (a button pressed). */
   machineStatus: (host: string, ask = false) => invoke<Profile[]>('machine_status', { host: host || null, ask }),
@@ -124,15 +141,21 @@ export const api = {
   savedSession: (host: string, id: string) => invoke<any[]>('saved_session', { host: host || null, id }),
   /** Whether a folder is there; with `make`, it's made first. */
   folder: (host: string, path: string, make = false) => invoke<boolean>('folder', { host: host || null, path, make }),
-  startSession: (a: { cwd: string; profile: string; mode?: string; host?: string; resume?: string }) =>
-    invoke<string>('start_session', { cwd: a.cwd, profile: a.profile, mode: a.mode ?? null, host: a.host || null, resume: a.resume ?? null }),
+  startSession: (a: { cwd: string; profile: string; mode?: string; host?: string; resume?: string; person?: string }) =>
+    invoke<string>('start_session', { cwd: a.cwd, profile: a.profile, mode: a.mode ?? null, host: a.host || null, resume: a.resume ?? null, person: a.person || null }),
   send: (session: string, message: Record<string, unknown>) => invoke<void>('send', { session, message }),
   stopSession: (session: string) => invoke<void>('stop_session', { session }),
   swarmStart: (config: SwarmConfig) => invoke<BoardSnapshot>('swarm_start', { config }),
   swarmStop: () => invoke<void>('swarm_stop'),
   swarmState: () => invoke<BoardSnapshot | null>('swarm_state'),
   swarmPost: (to: string, text: string) => invoke<void>('swarm_post', { to, text }),
+  /** Call an agent (its `name`), or the person ("person"), something else from now on. */
+  swarmRename: (id: string, called: string) => invoke<void>('swarm_rename', { id, called }),
   swarmFile: (name: string) => invoke<string>('swarm_file', { name }),
+  voiceListen: (config: VoiceConfig) => invoke<void>('voice_listen', { config }),
+  voiceFinish: (config: VoiceConfig) => invoke<string>('voice_finish', { config }),
+  voiceForget: () => invoke<void>('voice_forget'),
+  voiceCheck: (config: VoiceConfig) => invoke<boolean>('voice_check', { config }),
   /** The address a session's files load under in the preview: a conversation's id, `swarm:NAME`, or `board`. */
   previewAddress: (session: string) => invoke<string>('preview_address', { session }),
   /** Ask the desktop to blur what's behind the window; says whether it does. */
@@ -152,3 +175,5 @@ export const onBetty = (f: (session: string, event: BettyEvent) => void): Promis
   listen<{ session: string; event: BettyEvent }>('betty-event', (e) => f(e.payload.session, e.payload.event))
 
 export const onSwarm = (f: (event: SwarmEvent) => void): Promise<UnlistenFn> => listen<SwarmEvent>('swarm', (e) => f(e.payload))
+
+export const onVoice = (f: (event: { level?: number; full?: boolean; starting?: boolean }) => void): Promise<UnlistenFn> => listen<{ level?: number }>('voice', (e) => f(e.payload))

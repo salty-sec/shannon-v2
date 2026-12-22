@@ -103,12 +103,14 @@ export function PickButton<T extends string>({ value, options, icon, title, down
   )
 }
 
-export function Confirm({ title, body, action, danger = true, onConfirm, onCancel }: {
+export function Confirm({ title, body, action, danger = true, other, onConfirm, onCancel }: {
   title: string
   body: React.ReactNode
   action: string
   /** It ends or removes something. */
   danger?: boolean
+  /** Another way to go on. */
+  other?: { label: string; onSelect(): void }
   onConfirm(): void
   onCancel(): void
 }) {
@@ -124,6 +126,7 @@ export function Confirm({ title, body, action, danger = true, onConfirm, onCance
         <div className="modal-body">{body}</div>
         <div className="modal-actions">
           <button className="btn" autoFocus onClick={onCancel}>Cancel</button>
+          {other && <button className="btn" onClick={other.onSelect}>{other.label}</button>}
           <button className={`btn ${danger ? 'danger' : 'yes'}`} onClick={onConfirm}>{action}</button>
         </div>
       </div>

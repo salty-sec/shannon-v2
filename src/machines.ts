@@ -49,6 +49,19 @@ export function useMachines(every = 20_000): Record<string, MachineStatus> {
   return machines.use()
 }
 
+/** One computer's status, kept fresh while the calling component is on the screen. */
+export function useMachine(host: string, every = 20_000): MachineStatus | undefined {
+  useEffect(() => {
+    const one = () => {
+      if (document.visibilityState === 'visible' && Date.now() - (machines.get()[host]?.at ?? 0) > every - 2000) void look(host)
+    }
+    one()
+    const timer = setInterval(one, every)
+    return () => clearInterval(timer)
+  }, [host, every])
+  return machines.use()[host]
+}
+
 /** The profile to use on a computer: the one asked for if it's there, else one whose server answers, else the first. */
 export function pick(profiles: Profile[], wanted?: string): Profile | undefined {
   const usable = profiles.filter((p) => !p.error)

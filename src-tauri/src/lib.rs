@@ -9,12 +9,13 @@ pub mod history;
 pub mod machines;
 pub mod preview;
 pub mod swarm;
+pub mod voice;
 
 use agent::{Agent, Launch, Output};
 use preview::Place;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::sync::{Mutex, mpsc};
 
 /// A conversation: its Betty, and where it works (the computer, None for this one, and the folder).
@@ -29,6 +30,7 @@ struct AppState {
     sessions: Mutex<HashMap<String, Session>>,
     swarm: Mutex<Option<Arc<swarm::Swarm>>>,
     preview: preview::Preview,
+    voice: voice::Voice,
 }
 
 /// An SSH destination as the interface sends it: empty for this computer.
@@ -70,7 +72,6 @@ async fn saved_session(host: Option<String>, id: String) -> Result<Value, String
     history::load(on(&host), &id).await
 }
 
-/// Start a conversation: Betty in `cwd` with `profile`. Returns the session's id.
 /// Whether a folder is there, on this computer or another; with `make`, make it first.
 #[tauri::command]
 async fn folder(host: Option<String>, path: String, make: bool) -> Result<bool, String> {
@@ -93,7 +94,10 @@ async fn folder(host: Option<String>, path: String, make: bool) -> Result<bool, 
     Ok(String::from_utf8_lossy(&said).trim().ends_with("yes"))
 }
 
+/// Start a conversation: Betty in `cwd` with `profile`. Returns the session's id. `person` is what the person wants to
+/// be called.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn start_session(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -102,6 +106,7 @@ async fn start_session(
     mode: Option<String>,
     host: Option<String>,
     resume: Option<String>,
+    person: Option<String>,
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let mut args = Vec::new();
@@ -110,6 +115,15 @@ async fn start_session(
     }
     if let Some(r) = resume.filter(|r| !r.is_empty()) {
         args.extend(["--resume".to_string(), r]);
+    }
+    if let Some(p) = person
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+    {
+        args.extend([
+            "--append-prompt".to_string(),
+            format!("The person you're working with is called {p}."),
+        ]);
     }
     let launch = Launch {
         host: on(&host).map(String::from),
@@ -257,8 +271,23 @@ async fn swarm_post(state: State<'_, AppState>, to: String, text: String) -> Res
         .await
         .clone()
         .ok_or("No swarm is running.")?;
-    s.post(&to, &text);
-    Ok(())
+    s.post(&to, &text).map(|_| ())
+}
+
+/// Call an agent of the running swarm (by its id), or the person ("person"), something else from now on.
+#[tauri::command]
+async fn swarm_rename(
+    state: State<'_, AppState>,
+    id: String,
+    called: String,
+) -> Result<(), String> {
+    let s = state
+        .swarm
+        .lock()
+        .await
+        .clone()
+        .ok_or("No swarm is running.")?;
+    s.rename(&id, &called)
 }
 
 #[tauri::command]
@@ -272,6 +301,45 @@ async fn swarm_file(state: State<'_, AppState>, name: String) -> Result<String, 
     s.board
         .file(&name)
         .ok_or_else(|| format!("No file called {name}."))
+}
+
+/// Start recording what the person says. The speech server, if it isn't running, is started meanwhile.
+#[tauri::command]
+async fn voice_listen(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: voice::VoiceConfig,
+) -> Result<(), String> {
+    state.voice.listen(voice::telling(app.clone())).await?;
+    tauri::async_runtime::spawn(async move {
+        // What goes wrong is said when the recording is finished, which asks again.
+        let quiet: voice::Tell = Arc::new(|_| {});
+        let _ = app.state::<AppState>().voice.ready(&config, quiet).await;
+    });
+    Ok(())
+}
+
+/// Stop recording, and give back what was said.
+#[tauri::command]
+async fn voice_finish(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: voice::VoiceConfig,
+) -> Result<String, String> {
+    state.voice.finish(&config, voice::telling(app)).await
+}
+
+/// Stop recording and forget it.
+#[tauri::command]
+async fn voice_forget(state: State<'_, AppState>) -> Result<(), String> {
+    state.voice.forget().await;
+    Ok(())
+}
+
+/// Whether the speech server answers.
+#[tauri::command]
+async fn voice_check(config: voice::VoiceConfig) -> Result<bool, String> {
+    voice::check(&config).await
 }
 
 fn config_file() -> std::path::PathBuf {
@@ -478,6 +546,11 @@ pub fn run() {
             swarm_stop,
             swarm_state,
             swarm_post,
+            swarm_rename,
+            voice_listen,
+            voice_finish,
+            voice_forget,
+            voice_check,
             swarm_file,
             preview_address,
             glass,
@@ -493,6 +566,11 @@ pub fn run() {
             quit,
             home
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Shannon");
+        .build(tauri::generate_context!())
+        .expect("error while starting Shannon")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().voice.close();
+            }
+        });
 }

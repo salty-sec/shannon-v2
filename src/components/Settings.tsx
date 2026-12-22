@@ -1,20 +1,24 @@
-// Settings: how Shannon looks, the person's computers and the models on them, how conversations show, what makes a
+// Settings: how Shannon looks, the person's name and voice, their computers and the models on them, how conversations show, what makes a
 // sound, the keyboard, and what this is.
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { forget } from '../voice'
+import { api, type VoiceConfig } from '../api'
 import { PALETTES } from '../appearance'
 import { look, profileHint, useMachines, worthShowing } from '../machines'
 import { change, changeLook, settings, type Glass, type Settings as All } from '../settings'
 import { chime } from '../sound'
 import { say, saying, ui } from '../ui'
 import { Buddy, COMPANIONS } from './Crew'
-import { IconChat, IconComputer, IconInfo, IconKeyboard, IconMic, IconPalette, IconPlus, IconX, Logo } from './icons'
+import { IconBell, IconChat, IconComputer, IconInfo, IconKeyboard, IconMic, IconPalette, IconPlus, IconX, Logo } from './icons'
+import { VoiceStrip, useVoice } from './Mic'
+import { ServerSwitch, ServerTrouble } from './Servers'
 
 const SECTIONS: [string, string, typeof IconInfo][] = [
   ['look', 'Appearance', IconPalette],
+  ['you', 'You and your voice', IconMic],
   ['computers', 'Computers and models', IconComputer],
   ['conversations', 'Conversations', IconChat],
-  ['alerts', 'Sound and alerts', IconMic],
+  ['alerts', 'Sound and alerts', IconBell],
   ['shortcuts', 'Shortcuts', IconKeyboard],
   ['about', 'About', IconInfo],
 ]
@@ -27,7 +31,8 @@ export const SHORTCUTS: [string[], string][] = [
   [['Ctrl', '\\'], 'Show or hide the side panel'],
   [['Ctrl', '1–9'], 'Go to an open conversation'],
   [['Ctrl', '0'], 'Go to the swarm'],
-  [['Esc'], 'Stop the model'],
+  [['Ctrl', 'M'], 'Talk instead of typing; again when you’re done'],
+  [['Esc'], 'Stop the model, or drop what you were saying'],
   [['Enter'], 'Send'],
   [['Shift', 'Enter'], 'Start a new line'],
   [['/'], "Betty's commands, at the start of a message"],
@@ -115,7 +120,7 @@ function Computers({ s }: { s: All }) {
             </div>
             {(st?.state === 'away' || st?.state === 'signed-out') && <p className="set-error">{st.state === 'signed-out' ? 'It needs you to sign in.' : st.error}</p>}
             {profiles.map((p) => (
-              <div key={p.name} className="set-model"><i className={`dot ${p.up ? 'working still' : p.up === false ? 'down' : ''}`} /><span><b>{p.display ?? p.name}</b><small>{profileHint(p)}</small></span><code title={p.source}>{p.base_url}</code></div>
+              <div key={p.name} className="set-model"><i className={`dot ${p.up ? 'working still' : p.up === false ? 'down' : ''}`} /><span><b>{p.display ?? p.name}</b><small>{profileHint(p)}</small></span><code title={p.source}>{p.base_url}</code><ServerSwitch host={m.host} p={p} /><ServerTrouble host={m.host} p={p} /></div>
             ))}
             {st?.state === 'up' && !profiles.length && <p className="set-error plain">No model profiles of yours there yet.</p>}
           </div>
@@ -126,7 +131,44 @@ function Computers({ s }: { s: All }) {
         <input className="input" placeholder="you@computer" value={host} aria-label="SSH destination" spellCheck={false} onChange={(e) => setHost(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
         <button className="btn yes" disabled={!host.trim()} onClick={add}><IconPlus size={13} /> Add</button>
       </div>
-      <p className="set-intro">Models are Betty’s profiles: one small file each in <code>~/.config/betty/profiles</code> on the computer they’re used from.</p>
+      <p className="set-intro">Models are Betty’s profiles: one small file each in <code>~/.config/betty/profiles</code> on the computer they’re used from. A profile whose <code>[server]</code> part says how its server is started and stopped gets a Start and a Stop here.</p>
+    </>
+  )
+}
+
+/** What the person is called, and the speech server that writes down what they say. */
+function You({ s }: { s: All }) {
+  const v = s.voice
+  const set = (part: Partial<VoiceConfig>) => change({ voice: { ...v, ...part } })
+  const [up, setUp] = useState<boolean | null>(null)
+  const [said, setSaid] = useState('')
+  const talk = useVoice(setSaid)
+  const given = /^https?:\/\/./.test(v.url.trim())
+  // Asked again whenever the address changes, and after talking (which starts it).
+  useEffect(() => {
+    setUp(null)
+    if (!given) return
+    const t = setTimeout(() => void api.voiceCheck(settings.get().voice).then(setUp, () => setUp(false)), 400)
+    return () => clearTimeout(t)
+  }, [v.url, given, said, talk.on])
+  return (
+    <>
+      <Row name="What should Shannon call you?" what="The models are told this name, in conversations and in the swarm">
+        <input className="input wide" value={s.you} maxLength={32} placeholder="Your name" aria-label="Your name" spellCheck={false} onChange={(e) => change({ you: e.target.value })} />
+      </Row>
+      <div className="label">Voice input</div>
+      <p className="set-intro">Press the microphone in any message box, or <kbd>Ctrl</kbd> <kbd>M</kbd>, and talk: a speech-to-text server of yours writes it down where the cursor is. A recording is sent to this address and nowhere else, and it is never saved.</p>
+      <Row name="Speech server" what="Its address. Any that answers OpenAI’s /v1/audio/transcriptions, such as whisper.cpp’s or CrispASR’s">
+        <span className="with-dot">{given && <i className={`dot ${up ? 'working still' : up === false ? '' : 'starting'}`} title={up ? 'It answers' : up === false ? 'It isn’t running' : 'Asking…'} />}<input className="input wide" value={v.url} placeholder="http://127.0.0.1:8098" aria-label="Speech server’s address" spellCheck={false} onChange={(e) => set({ url: e.target.value })} /></span>
+      </Row>
+      <Row name="Command that starts it" what="Run when you begin to talk and nothing answers there. Leave it empty to start it yourself"><input className="input wide" value={v.start} aria-label="Command that starts it" spellCheck={false} onChange={(e) => set({ start: e.target.value })} /></Row>
+      <Row name="Command that stops it" what="Run when Shannon closes, if Shannon started it"><input className="input wide" value={v.stop} aria-label="Command that stops it" spellCheck={false} onChange={(e) => set({ stop: e.target.value })} /></Row>
+      <Row name="Model" what="Only for a server that has several"><input className="input wide" value={v.model} aria-label="Speech model" spellCheck={false} onChange={(e) => set({ model: e.target.value })} /></Row>
+      {given && (
+        <div className="try-voice">
+          {talk.on ? <VoiceStrip onDone={() => void talk.done()} onDrop={() => void forget()} /> : <><button className="btn" onClick={() => (setSaid(''), void talk.press())}><IconMic size={14} /> Try it</button><span>{said ? `“${said}”` : up === false && !v.start.trim() ? 'Nothing answers there yet.' : 'Say something, and see it written down.'}</span></>}
+        </div>
+      )}
     </>
   )
 }
@@ -140,7 +182,7 @@ export function Settings() {
     if (at === 'about') void saying(api.about().then(setAbout))
   }, [at])
   useEffect(() => {
-    const keys = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const keys = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="alertdialog"]') && close()
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   }, [])
@@ -155,6 +197,7 @@ export function Settings() {
           <header><h2>{SECTIONS.find(([id]) => id === at)?.[1]}</h2><button className="icon-btn" aria-label="Close settings" title="Close (Esc)" onClick={close}><IconX size={15} /></button></header>
           <div className="set-body">
             {at === 'look' && <Appearance s={s} />}
+            {at === 'you' && <You s={s} />}
             {at === 'computers' && <Computers s={s} />}
             {at === 'conversations' && (
               <>

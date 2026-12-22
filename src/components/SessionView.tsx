@@ -11,6 +11,7 @@ import { MODES } from './Home'
 import { Ring, ofMax } from './Gauge'
 import { IconApprove, IconComputer, IconFolder, IconGauge, IconMore, IconPanelRight, IconSpark } from './icons'
 import { PickButton, PopupMenu } from './Menu'
+import { NotRunning } from './Servers'
 import { TaskStrip } from './Tasks'
 import { Transcript, type Answers } from './Transcript'
 
@@ -107,6 +108,7 @@ export function SessionView({ meta, c, max, answers, onSend, onCommand, onStop, 
           </div>
         )}
         {todos.length > 0 && !(panel && tab === 'tasks') && (c.busy || todos.some((t) => t.status !== 'done')) && <TaskStrip todos={todos} />}
+        {!c.busy && <NotRunning host={meta.host} profile={meta.profile} />}
         <Composer busy={c.busy} sees={meta.sees} autoFocus onSend={onSend} onCommand={meta.live ? onCommand : undefined} onStop={onStop}
           placeholder={c.busy ? 'Say something for when this turn ends' : meta.live && !c.ended ? 'What next? Type / for commands' : 'Carry this conversation on'}
           tools={

@@ -5,12 +5,14 @@ import { open as browse } from '@tauri-apps/plugin-dialog'
 import { api, type SwarmConfig } from '../api'
 import { basename, shortPath } from '../format'
 import { look, pick, profileHint, useMachines, worthShowing } from '../machines'
+import { serverKey } from '../servers'
 import { settings } from '../settings'
 import { openSettings, say } from '../ui'
 import { Composer, type Picture } from './Composer'
 import { Buddy } from './Crew'
-import { IconApprove, IconChevron, IconComputer, IconFolder, IconGauge, IconPlus, IconPower, IconSpark, IconSwarm } from './icons'
+import { IconApprove, IconChevron, IconComputer, IconFolder, IconGauge, IconPlus, IconSpark, IconSwarm } from './icons'
 import { PickButton, PopupMenu, type MenuEntry } from './Menu'
+import { NotRunning, ServerSwitch, ServerTrouble } from './Servers'
 import type { SwarmView } from '../team'
 
 export const MODES: [string, string, string][] = [
@@ -86,7 +88,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
       <div className="home-in">
         <div className="hello">
           {conf.companion !== 'none' && <Buddy who={conf.companion} mood={starting ? 'busy' : 'idle'} scale={3} hologram={conf.look.palette === 'cyberpunk'} />}
-          <h1>What should we make?</h1>
+          <h1>What should we make{conf.you.trim() ? `, ${conf.you.trim()}` : ''}?</h1>
         </div>
         <Composer autoFocus draft={draft} sees={!!profile?.vision} disabled={starting}
           placeholder={starting ? 'Starting…' : why || `Ask ${profile?.display ?? 'a model'} to build, fix or explain something`}
@@ -125,6 +127,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
               )}
             </>
           } />
+        {profile && <NotRunning host={host} profile={profile.name} />}
         <div className="starters">
           {STARTERS.map(([name, text]) => (
             <button key={name} className="starter" title={text} onClick={() => setDraft({ text })}>{name}</button>
@@ -149,19 +152,10 @@ const machineHint = (s: ReturnType<typeof useMachines>[string] | undefined) =>
   !s || s.state === 'checking' ? 'checking…' : s.state === 'up' ? `${s.profiles.filter((p) => p.up).length || 'no'} models running` : s.state === 'signed-out' ? 'needs you to sign in' : 'can’t be reached'
 
 function MachineCard({ name, host, status }: { name: string; host: string; status?: ReturnType<typeof useMachines>[string] }) {
-  const [busy, setBusy] = useState('')
   const profiles = worthShowing(status?.profiles ?? [])
   const state = status?.state ?? 'checking'
-  const server = async (profile: string, action: 'start' | 'stop') => {
-    setBusy(profile)
-    try {
-      say((await api.modelServer(host, profile, action)).split('\n').pop() || 'Done.', 'good')
-    } catch (e) {
-      say(String(e))
-    }
-    setBusy('')
-    void look(host)
-  }
+  // One line for what went wrong, though several profiles may share the server.
+  const servers = profiles.filter((p, i) => profiles.findIndex((x) => serverKey(host, x) === serverKey(host, p)) === i)
   return (
     <div className={`machine ${state}`}>
       <div className="machine-top">
@@ -172,11 +166,11 @@ function MachineCard({ name, host, status }: { name: string; host: string; statu
       {state === 'up' && profiles.map((p) => (
         <div key={p.name} className="machine-model" title={`${p.base_url}\n${profileHint(p)}`}>
           <span className={p.up === false ? 'off' : ''}>{p.display ?? p.name}</span>
-          {p.server?.start && p.up === false && <button className="link" disabled={!!busy} onClick={() => server(p.name, 'start')}><IconPower size={12} /> {busy === p.name ? 'Starting…' : 'Start'}</button>}
-          {p.server?.stop && p.up && <button className="link" disabled={!!busy} onClick={() => server(p.name, 'stop')}>{busy === p.name ? 'Stopping…' : 'Stop'}</button>}
+          <ServerSwitch host={host} p={p} />
           <em className={p.up ? 'good' : ''}>{p.up ? 'running' : p.up === false ? 'off' : 'online'}</em>
         </div>
       ))}
+      {state === 'up' && servers.map((p) => <ServerTrouble key={p.name} host={host} p={p} />)}
       {state === 'up' && !profiles.length && <p>Betty has no model profiles of yours here yet.</p>}
       {state === 'checking' && <p>Looking…</p>}
       {(state === 'away' || state === 'signed-out') && (

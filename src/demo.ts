@@ -7,7 +7,7 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const now = () => Date.now() / 1000
 
-const profile = (name: string, display: string, context: number, up: boolean | null, more = {}) => ({ name, display, api: 'chat', base_url: 'http://127.0.0.1:8080/v1', context, vision: false, efforts: [], source: `~/.config/betty/profiles/${name}.toml`, up, ...more })
+const profile = (name: string, display: string, context: number, up: boolean | null, more = {}) => ({ name, display, api: 'chat', base_url: `http://127.0.0.1:${8080 + name.length}/v1`, context, vision: false, efforts: [], source: `~/.config/betty/profiles/${name}.toml`, up, ...more })
 const HERE = [profile('gemma', 'Gemma 4 27B', 131072, true, { vision: true, efforts: ['low', 'medium', 'high'], effort: 'high', server: { start: true, stop: true } }), profile('qwen', 'Qwen 3 32B', 32768, false, { server: { start: true, stop: true } })]
 const THERE: Record<string, unknown[]> = { 'you@workstation': [profile('big', 'Qwen 3 Coder 80B', 262144, true)], 'you@mini-pc': [profile('small', 'Mistral Small 4', 65536, true)] }
 const MACHINES = [{ name: 'Laptop', host: '' }, { name: 'Workstation', host: 'you@workstation' }, { name: 'Mini PC', host: 'you@mini-pc' }]
@@ -66,9 +66,10 @@ async function conversation(s: string, request: string) {
 
 // ── The swarm ─────────────────────────────────────────────────────────────────
 type Any = Record<string, any>
+const NAMES: Record<string, string> = { lead: 'Ada', builder: 'Big Red', tester: 'Pip' }
 function team() {
   const t = now()
-  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
+  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
   const task = (id: number, owner: string, title: string, status: string, note = ''): Any => ({ id, title, detail: `**${title}.** Put the finished files on the board, with how you checked them.`, owner, by: 'lead', status, note, ts: t - 500 + id * 20, updated: t - 90 + id * 10 })
   return {
     agents: [agent('lead', 'coordinator', 'Workstation', 'Qwen 3 Coder 80B', 'working', 61200, 262144), agent('builder', 'worker', 'Laptop', 'Gemma 4 27B', 'working', 47800, 131072), agent('tester', 'worker', 'Mini PC', 'Mistral Small 4', 'idle', 46100, 65536)],
@@ -87,6 +88,7 @@ function team() {
 }
 let swarm: ReturnType<typeof team> | null = null
 let beat = 0
+let talking = 0
 /** The swarm goes on by itself: messages, tasks, an agent that asks, one that goes down and comes back. */
 function play() {
   let id = 6
@@ -117,7 +119,7 @@ export function startDemo() {
   mockWindows('main')
   // Something like a desktop behind the see-through window.
   document.documentElement.style.background = 'radial-gradient(circle at 25% 80%, #2c6e63, transparent 45%), radial-gradient(circle at 80% 30%, #7b4b8a, transparent 50%), linear-gradient(130deg, #1c2b45, #3d5a78)'
-  const kept: Any = { settings: { machines: MACHINES } }
+  const kept: Any = { settings: { machines: MACHINES, you: 'Sam', voice: { url: 'http://127.0.0.1:8098', start: '', stop: '', model: '' } } }
   const page = URL.createObjectURL(new Blob([PAGE], { type: 'text/html' })) + '#'
   mockIPC(
     async (cmd, args: any) => {
@@ -157,6 +159,26 @@ export function startDemo() {
           return null
         case 'swarm_post':
           return emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'person', to: args.to, text: args.text, kind: 'message' } })
+        case 'swarm_rename': {
+          const a = swarm?.agents.find((x) => x.name === args.id)
+          if (!a) return null
+          void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is now called ${args.called}.`, kind: 'system' } })
+          a.called = args.called
+          return emit('swarm', { type: 'agent', agent: { ...a } })
+        }
+        case 'voice_listen':
+          clearInterval(talking)
+          talking = window.setInterval(() => void emit('voice', { level: Math.max(0, 0.45 + 0.4 * Math.sin(Date.now() / 260) * Math.sin(Date.now() / 90)) }), 50)
+          return null
+        case 'voice_finish':
+          clearInterval(talking)
+          await sleep(900)
+          return 'Add a dark theme to the page, and remember which one I picked.'
+        case 'voice_forget':
+          clearInterval(talking)
+          return null
+        case 'voice_check':
+          return true
         case 'swarm_file':
           return args.name.endsWith('.html') ? PAGE.replace(/></g, '>\n<') : 'import sys\nfrom units import convert\n\n\ndef main(argv):\n    value, a, b = argv\n    print(f"{value} {a} = {convert(float(value), a, b):.4g} {b}")\n'
         case 'preview_address':

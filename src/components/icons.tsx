@@ -53,6 +53,7 @@ export const IconKeyboard = (p: IconProps) => <Icon {...p}><rect x="2.5" y="5.5"
 export const IconMore = (p: IconProps) => <Icon {...p}><circle cx="4.5" cy="10" r="0.6" /><circle cx="10" cy="10" r="0.6" /><circle cx="15.5" cy="10" r="0.6" /></Icon>
 export const IconCopy = (p: IconProps) => <Icon {...p}><rect x="7" y="7" width="10" height="10" rx="2" /><path d="M13 4.5V4a1.5 1.5 0 0 0-1.5-1.5h-7A1.5 1.5 0 0 0 3 4v7a1.5 1.5 0 0 0 1.5 1.5H5" /></Icon>
 export const IconMic = (p: IconProps) => <Icon {...p}><rect x="7.5" y="2.5" width="5" height="9" rx="2.5" /><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" /></Icon>
+export const IconBell = (p: IconProps) => <Icon {...p}><path d="M5 13.5V9a5 5 0 0 1 10 0v4.5l1.2 1.5H3.8zM8.3 17.2a2 2 0 0 0 3.4 0" /></Icon>
 export const IconPaperclip = (p: IconProps) => <Icon {...p}><path d="M15.5 9.5l-5.8 5.8a3.6 3.6 0 0 1-5.1-5.1l6.4-6.4a2.4 2.4 0 0 1 3.4 3.4l-6.4 6.4a1.2 1.2 0 0 1-1.7-1.7l5.8-5.8" /></Icon>
 export const IconFile = (p: IconProps) => <Icon {...p}><path d="M11.5 2.5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7z" /><path d="M11.5 2.5V7H16" /></Icon>
 export const IconShield = (p: IconProps) => <Icon {...p}><path d="M10 2.5l6 2.4v4.4c0 3.9-2.5 6.8-6 8.2-3.5-1.4-6-4.3-6-8.2V4.9z" /></Icon>

@@ -1,14 +1,15 @@
 // Setting up a swarm: who is on the team, what computer and model each has, and what they should do.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, type AgentSpec, type SwarmConfig } from '../api'
 import { look, pick, profileHint, useMachines, worthShowing } from '../machines'
 import { machineName, settings } from '../settings'
-import { faceOf } from '../team'
+import { faceOf, nameable, plain } from '../team'
 import { openSettings, say } from '../ui'
 import { Composer } from './Composer'
 import { Buddy } from './Crew'
-import { IconComputer, IconPlus, IconSpark, IconX } from './icons'
+import { IconComputer, IconPen, IconPlus, IconSpark, IconX } from './icons'
 import { PickButton } from './Menu'
+import { ServerSwitch, ServerTrouble } from './Servers'
 
 const NAMES = ['lead', 'builder', 'tester', 'scout', 'writer', 'helper']
 const agent = (name: string, role: AgentSpec['role'], host = ''): AgentSpec => ({ name, role, host, machine: '', profile: '', workdir: `~/swarm/${name}`, model: '' })
@@ -29,18 +30,19 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
 
   const set = (i: number, change: Partial<AgentSpec>) => setConfig({ ...config, agents: config.agents.map((a, j) => (j === i ? { ...a, ...change } : a)) })
   const add = () => {
-    const name = NAMES.find((n) => !config.agents.some((a) => a.name === n)) ?? `helper${config.agents.length}`
+    const name = NAMES.find((n) => !config.agents.some((a) => plain(a.name) === n)) ?? `helper${config.agents.length}`
     setConfig({ ...config, agents: [...config.agents, agent(name, 'worker')] })
   }
   // What each will run on: its choice, or the best there is on its computer.
   const chosen = config.agents.map((a) => pick(worthShowing(status[a.host]?.profiles ?? [], a.profile), a.profile))
-  const problems = config.agents.flatMap((a, i) => {
+  const problems = config.agents.flatMap((a, i): ReactNode[] => {
     const s = status[a.host]
-    if (!a.name) return ['One of the agents has no name.']
-    if (config.agents.findIndex((b) => b.name === a.name) !== i) return [`Two agents are called ${a.name}.`]
+    if (!plain(a.name)) return ['One of the agents has no name.']
+    if (config.agents.findIndex((b) => plain(b.name) === plain(a.name)) !== i) return [`Two agents are called ${a.name}.`]
+    if (plain(a.name) === plain(conf.you)) return [`${a.name} is what you’re called, so an agent can’t be.`]
     if (s?.state === 'away' || s?.state === 'signed-out') return [`${machineName(a.host)} ${s.state === 'away' ? 'can’t be reached' : 'needs you to sign in'}, so ${a.name} can’t start.`]
     if (s?.state === 'up' && !chosen[i]) return [`There’s no model for ${a.name} on ${machineName(a.host)}.`]
-    if (chosen[i]?.up === false) return [`${a.name}’s model isn’t running: ${chosen[i]!.display ?? chosen[i]!.name} on ${machineName(a.host)}.`]
+    if (chosen[i]?.up === false) return [<>{a.name}’s model isn’t running: {chosen[i]!.display ?? chosen[i]!.name} on {machineName(a.host)}. <ServerSwitch host={a.host} p={chosen[i]!} /><ServerTrouble host={a.host} p={chosen[i]!} /></>]
     return []
   })
   const leads = config.agents.filter((a) => a.role === 'coordinator').length
@@ -50,7 +52,7 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
     setStarting(true)
     const team: SwarmConfig = {
       ...config,
-      agents: config.agents.map((a, i) => ({ ...a, machine: machineName(a.host), profile: chosen[i]?.name ?? a.profile, model: chosen[i]?.display ?? chosen[i]?.name ?? a.model })),
+      agents: config.agents.map((a, i) => ({ ...a, name: a.name.trim(), machine: machineName(a.host), profile: chosen[i]?.name ?? a.profile, model: chosen[i]?.display ?? chosen[i]?.name ?? a.model })),
     }
     try {
       await api.saveConfig('swarm', team)
@@ -75,7 +77,7 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
               <div key={i} className={`crew-card who-${i % 6}`}>
                 <div className="crew-top">
                   <span className="face"><Buddy who={faceOf(i)} mood="idle" scale={2} /></span>
-                  <input className="crew-name" value={a.name} aria-label="Name" spellCheck={false} placeholder="name" onChange={(e) => set(i, { name: e.target.value.replace(/[^A-Za-z0-9_-]/g, '') })} />
+                  <label className="crew-name" title="Call it what you like"><span data-text={a.name || 'Name it'}><input value={a.name} size={1} aria-label="Name" spellCheck={false} placeholder="Name it" onChange={(e) => set(i, { name: nameable(e.target.value) })} /></span><IconPen size={13} /></label>
                   {config.agents.length > 1 && <button className="icon-btn tiny" aria-label={`Remove ${a.name}`} title="Remove" onClick={() => setConfig({ ...config, agents: config.agents.filter((_, j) => j !== i) })}><IconX size={13} /></button>}
                 </div>
                 <div className="segmented" role="radiogroup" aria-label="Role">

@@ -29,14 +29,17 @@ Betty in two ways:
 
 Around those:
 
+- **Voice input** in every message box, in conversations and in the swarm: press the microphone or Ctrl+M and talk. A
+  speech-to-text server of yours writes it down (`docs/voice.md`).
+- **Starting and stopping model servers**, on this computer and the others, for models whose profile says how
+  (`docs/servers.md`).
+- Your name, if you give one in Settings: the models call you by it. Agents in a swarm have names you choose, too.
 - Earlier conversations from every computer in the sidebar, to read again or carry on.
 - A command palette (Ctrl+K) for everything the app can do.
-- Settings: palettes, dark and light, how see-through the glass is, text size, motion, your computers and their models,
-  how conversations behave, sounds and notifications.
+- Settings: palettes, dark and light, how see-through the glass is, text size, motion, your name and voice, your computers
+  and their models, how conversations behave, sounds and notifications.
 - A window that is really see-through, with the desktop blurred behind it where the desktop can do that (KDE Plasma).
   Elsewhere the background is kept nearly solid, so text stays readable.
-
-Still to come from the spec: voice input, and starting and stopping model servers from the app.
 
 ## Building and running it
 

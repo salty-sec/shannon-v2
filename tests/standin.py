@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""A stand-in for a model server and a speech server, for Shannon's self-test (tests/run.sh): no model, no waiting.
+
+    standin.py PORT          serve until stopped
+    standin.py PORT --stop   stop the one serving on PORT
+
+It answers chat completions the way the self-test needs. Asked anything in a conversation, it says who it was told it is
+working with. Woken as the coordinator of a swarm, it tells the person, on the board, what it read; when the message
+says "for NAME: ...", it gives NAME that task. Woken with a task as a worker, it marks it done. POSTed a recording, it
+says how long it is and whether there was sound in it.
+"""
+import array
+import json
+import os
+import re
+import signal
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+port = int(sys.argv[1])
+pid_file = os.path.join(tempfile.gettempdir(), f"shannon-standin-{port}.pid")
+
+
+def think(body):
+    """What the "model" says next: (text, tool name, tool arguments)."""
+    messages = body["messages"]
+    text = lambda m: m["content"] if isinstance(m["content"], str) else "".join(p.get("text", "") for p in m["content"] or [])
+    system = "\n".join(text(m) for m in messages if m["role"] in ("system", "developer"))
+    last = messages[-1]
+    if last["role"] == "tool":
+        return f"({text(last)[:200]})", None, None
+    asked = text(last)
+    tools = [t["function"]["name"] for t in body.get("tools") or []]
+    tool = lambda name: next((t for t in tools if t.endswith(name)), None)
+    if "New on the board for you" in asked and tool("board_post"):
+        task = re.search(r"\nTask (\d+):", asked)
+        if task:
+            time.sleep(2)
+            return "", tool("board_task"), {"id": int(task[1]), "status": "done", "note": "Made it, and checked it."}
+        give = re.search(r"\bfor ([^:\n]+): (.+)", asked)
+        if give:
+            return "", tool("board_assign"), {"to": give[1], "title": give[2]}
+        person = re.search(r'short report to "([^"]+)"', system)
+        return "", tool("board_post"), {"to": person[1] if person else "person", "text": "I read:\n\n" + asked}
+    name = re.search(r"working with is called (.+)\.", system)
+    return f"I am working with {name[1]}." if name else "Nobody told me your name.", None, None
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, body, kind="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply({"status": "ok", "object": "list", "data": [{"id": "standin", "object": "model"}]})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.endswith("/audio/transcriptions"):
+            start = body.index(b"RIFF")
+            size = int.from_bytes(body[start + 40 : start + 44], "little")
+            sound = array.array("h", body[start + 44 : start + 44 + size])
+            loud = max(map(abs, sound), default=0) > 1000
+            return self.reply({"text": f"{size / 32000:.0f} seconds of {'talking' if loud else 'quiet'}"})
+        text, tool, args = think(json.loads(body))
+        delta = {"content": text} if not tool else {"tool_calls": [{"index": 0, "id": f"call_{time.time_ns()}", "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}]}
+        usage = {"prompt_tokens": len(body) // 4, "completion_tokens": 12, "total_tokens": len(body) // 4 + 12}
+        events = [
+            {"choices": [{"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls" if tool else "stop"}], "usage": usage},
+        ]
+        self.reply("".join(f"data: {json.dumps({'id': 'x', 'object': 'chat.completion.chunk', 'model': 'standin', **e})}\n\n" for e in events).encode() + b"data: [DONE]\n\n", "text/event-stream")
+
+
+if "--stop" in sys.argv:
+    try:
+        os.kill(int(open(pid_file).read()), signal.SIGTERM)
+    except (OSError, ValueError):
+        sys.exit(f"nothing of mine is serving on port {port}")
+    sys.exit()
+server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+with open(pid_file, "w") as f:
+    f.write(str(os.getpid()))
+signal.signal(signal.SIGTERM, lambda *_: (os.unlink(pid_file), os._exit(0)))
+time.sleep(1.5)  # as if loading a model
+server.serve_forever()

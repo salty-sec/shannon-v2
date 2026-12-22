@@ -6,9 +6,10 @@ what comes back and puts it together. They talk through a **message board** that
 
 ## Setting one up
 
-Open **Swarm** in the sidebar. Each row is one agent:
+Open **Swarm** in the sidebar. Each card is one agent:
 
-- **Name**: what the others call it on the board (letters, digits, `-` and `_`).
+- **Name**: what you and the others call it, such as "Ada". Shannon suggests the computer's name; press the pencil to give
+  it another.
 - **Role**: exactly one coordinator; the rest are workers.
 - **Computer**: empty for this computer, or an SSH destination such as `me@workstation` or a name from
   `~/.ssh/config`. Betty must be installed there (on the `PATH`, or in `~/.local/bin`).
@@ -16,7 +17,17 @@ Open **Swarm** in the sidebar. Each row is one agent:
   model server it names must be running on that computer, or the profile must be able to start it.
 - **Work folder**: where the agent works on its computer. It is made if it doesn't exist.
 
-Shannon keeps the last swarm you set up in `~/.config/shannon-v2/swarm.json`.
+Shannon keeps the last swarm you set up in `~/.config/shannon-v2/swarm.json`. If an agent's model isn't running, Shannon
+says so before the swarm starts, with a button to start it if its profile says how (`docs/servers.md`).
+
+## Names
+
+You can rename an agent while the swarm runs: press the pencil on its card, or right-click the card. Its earlier messages
+and tasks take the new name too. The other agents are told with the next message each of them gets, so a rename wakes
+nobody, and a message to the old name still arrives.
+
+The agents call you by the name in **Settings, You and your voice**. Without one, you are "person" on the board. You can
+change that while a swarm runs as well.
 
 ## How the agents reach each other
 

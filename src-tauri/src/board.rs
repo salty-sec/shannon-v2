@@ -32,7 +32,12 @@ pub fn now() -> f64 {
 /// An agent as the board and the app see it.
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct AgentInfo {
+    /// What Shannon knows it by, for as long as the swarm runs (its session, its files, who a message is from).
     pub name: String,
+    /// What everyone calls it, which the person can change at any time.
+    pub called: String,
+    /// Its place in the team, as the person set it up.
+    pub seat: usize,
     pub role: String,
     pub machine: String,
     pub model: String,
@@ -48,6 +53,50 @@ pub struct AgentInfo {
     pub question: Option<Question>,
     /// Session id for the app (its transcript is shown like any session's).
     pub session: String,
+    /// Where it runs and with which profile, for the app (never told to the models): its computer's SSH destination,
+    /// empty for this one.
+    pub host: String,
+    pub profile: String,
+}
+
+impl AgentInfo {
+    pub fn title(&self) -> &str {
+        if self.called.is_empty() {
+            &self.name
+        } else {
+            &self.called
+        }
+    }
+}
+
+/// A name as names are compared: its letters and digits, in lower case. "Big Red", "big-red" and "@BigRed" are one.
+pub fn plain(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Words that mean something else on the board, so nobody can be called them.
+const TAKEN: [&str; 7] = [
+    "all", "everyone", "person", "you", "me", "board", "theboard",
+];
+
+/// Whether an agent can be called this: a short name on one line, with a letter or digit in it.
+pub fn good_name(name: &str) -> Result<(), String> {
+    let odd = |c: char| !(c.is_alphanumeric() || " -_.'’".contains(c));
+    if name.trim() != name || plain(name).is_empty() || name.chars().count() > 32 {
+        return Err("A name has 1 to 32 letters, digits and spaces.".into());
+    }
+    if let Some(c) = name.chars().find(|c| odd(*c)) {
+        return Err(format!("A name can’t have {c:?} in it."));
+    }
+    if TAKEN.contains(&plain(name).as_str()) {
+        return Err(format!(
+            "“{name}” means something else on the board. Pick another name."
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -65,7 +114,7 @@ pub struct Message {
     pub from: String,
     pub to: String,
     pub text: String,
-    /// message, system (the board's own notes on agents' health), question, answer, task (a piece of work given out,
+    /// message, system (the board's own notes on agents' health), note (its word to the person on anything else), question, answer, task (a piece of work given out,
     /// or word that one is done or blocked)
     pub kind: String,
     /// The task a `task` message is about.
@@ -106,12 +155,55 @@ struct FileEntry {
 #[derive(Default)]
 struct Inner {
     next_id: u64,
+    /// What the person wants to be called; empty when they haven't said.
+    person: String,
+    /// Names agents had before (as `plain` has them), which still find them.
+    was: HashMap<String, String>,
     agents: BTreeMap<String, AgentInfo>,
     keys: HashMap<String, String>,
     messages: Vec<Message>,
     tasks: Vec<Task>,
     files: BTreeMap<String, FileEntry>,
     activity: HashMap<String, VecDeque<Activity>>,
+}
+
+impl Inner {
+    /// What to call an agent, the person or the board when talking to a model.
+    fn called(&self, id: &str) -> String {
+        match id {
+            "person" if !self.person.is_empty() => self.person.clone(),
+            _ => self
+                .agents
+                .get(id)
+                .map_or(id.to_string(), |a| a.title().to_string()),
+        }
+    }
+
+    /// Who a model means by a name it wrote: an agent's id, "person" or "all".
+    fn who(&self, written: &str) -> Option<String> {
+        let name = plain(written);
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(a) = self.agents.values().find(|a| plain(a.title()) == name) {
+            return Some(a.name.clone());
+        }
+        if name == "person" || name == plain(&self.person) {
+            return Some("person".into());
+        }
+        if name == "all" || name == "everyone" {
+            return Some("all".into());
+        }
+        self.was
+            .get(&name)
+            .cloned()
+            .or_else(|| self.agents.keys().find(|id| plain(id) == name).cloned())
+    }
+
+    fn team(&self) -> String {
+        let names: Vec<&str> = self.agents.values().map(AgentInfo::title).collect();
+        names.join(", ")
+    }
 }
 
 /// Where the board's and the swarm's events go: the app's window (`swarm`, `betty-event`), or a test's output.
@@ -158,6 +250,49 @@ impl Board {
         drop(g);
         self.emit(json!({"type": "agent", "agent": info}));
         Some(info)
+    }
+
+    /// What to call an agent, the person or the board when talking to a model.
+    pub fn called(&self, id: &str) -> String {
+        self.inner.lock().unwrap().called(id)
+    }
+
+    /// Who is meant by a name: an agent's id, "person" or "all".
+    pub fn who(&self, written: &str) -> Option<String> {
+        self.inner.lock().unwrap().who(written)
+    }
+
+    /// Call an agent (by its id), or the person ("person"), something else from now on. Returns the old name.
+    pub fn rename(&self, id: &str, called: &str) -> Result<String, String> {
+        let called = called.trim();
+        let mut g = self.inner.lock().unwrap();
+        let old = g.called(id);
+        if id == "person" {
+            g.person = called.into();
+            return Ok(old);
+        }
+        good_name(called)?;
+        if !g.agents.contains_key(id) {
+            return Err("That agent isn’t on the board.".into());
+        }
+        let key = plain(called);
+        if key == plain(&g.person) {
+            return Err(format!("{called} is what you’re called."));
+        }
+        if g.agents
+            .values()
+            .any(|a| a.name != id && plain(a.title()) == key)
+        {
+            return Err(format!("Another agent is called {called}."));
+        }
+        g.was.remove(&key);
+        g.was.insert(plain(&old), id.into());
+        let a = g.agents.get_mut(id).unwrap();
+        a.called = called.into();
+        let info = a.clone();
+        drop(g);
+        self.emit(json!({"type": "agent", "agent": info}));
+        Ok(old)
     }
 
     pub fn agent(&self, name: &str) -> Option<AgentInfo> {
@@ -332,7 +467,7 @@ impl Board {
         };
         format!(
             "- {}{}: {} on {}, model {}; {}{detail}{ctx}{heard}",
-            a.name,
+            a.title(),
             if a.name == me { " (you)" } else { "" },
             a.role,
             a.machine,
@@ -352,26 +487,21 @@ impl Board {
         match name {
             "board_post" => {
                 let (to, text) = (s("to").trim().to_string(), s("text"));
-                let known: Vec<String> = {
+                let (who, team, person) = {
                     let g = self.inner.lock().unwrap();
-                    g.agents
-                        .keys()
-                        .cloned()
-                        .chain(["all".into(), "person".into()])
-                        .collect()
+                    (g.who(&to), g.team(), g.called("person"))
                 };
-                if !known.contains(&to) {
+                let Some(to) = who else {
                     return (
                         format!(
-                            "No one called {to:?} on the board. Send to one of: {}.",
-                            known.join(", ")
+                            "No one called {to:?} on the board. Send to one of: {team}, all, {person}."
                         ),
                         true,
                     );
-                }
+                };
                 if to == agent {
                     return (
-                        "That is you; send it to another agent, \"all\" or \"person\".".into(),
+                        format!("That is you; send it to another agent, \"all\" or {person:?}."),
                         true,
                     );
                 }
@@ -379,30 +509,36 @@ impl Board {
                     return ("The message is empty.".into(), true);
                 }
                 let m = self.post(agent, &to, &text, "message");
-                (format!("Posted message {} to {to}.", m.id), false)
+                (
+                    format!("Posted message {} to {}.", m.id, self.called(&to)),
+                    false,
+                )
             }
             "board_assign" => {
                 let (to, title) = (s("to").trim().to_string(), s("title").trim().to_string());
                 if title.is_empty() {
                     return ("Give the task a short title.".into(), true);
                 }
-                let known: Vec<String> =
-                    self.inner.lock().unwrap().agents.keys().cloned().collect();
-                if !known.contains(&to) {
+                let (who, team) = {
+                    let g = self.inner.lock().unwrap();
+                    (g.who(&to).filter(|w| g.agents.contains_key(w)), g.team())
+                };
+                let Some(to) = who else {
                     return (
-                        format!(
-                            "No agent called {to:?}. Give the task to one of: {}.",
-                            known.join(", ")
-                        ),
+                        format!("No agent called {to:?}. Give the task to one of: {team}."),
                         true,
                     );
-                }
+                };
                 let t = self.assign(agent, &to, &title, &s("detail"));
                 (
                     if to == agent {
                         format!("Task {} is on the list, and it's yours.", t.id)
                     } else {
-                        format!("Task {} is on the list, and {to} has it.", t.id)
+                        format!(
+                            "Task {} is on the list, and {} has it.",
+                            t.id,
+                            self.called(&to)
+                        )
                     },
                     false,
                 )
@@ -452,7 +588,11 @@ impl Board {
                             Some(t.id),
                         );
                         return (
-                            format!("Task {} is {status}, and {hears} knows.", t.id),
+                            format!(
+                                "Task {} is {status}, and {} knows.",
+                                t.id,
+                                self.called(hears)
+                            ),
                             false,
                         );
                     }
@@ -477,7 +617,7 @@ impl Board {
                             t.id,
                             t.status,
                             t.title,
-                            t.owner,
+                            g.called(&t.owner),
                             if down {
                                 format!(", who is {}", g.agents[&t.owner].status)
                             } else {
@@ -512,8 +652,8 @@ impl Board {
                         format!(
                             "[{}] {} -> {}{}:\n{}",
                             m.id,
-                            m.from,
-                            m.to,
+                            g.called(&m.from),
+                            g.called(&m.to),
                             if m.kind == "system" { " (board)" } else { "" },
                             m.text
                         )
@@ -540,10 +680,14 @@ impl Board {
                 )
             }
             "board_watch" => {
-                let who = s("agent");
+                let written = s("agent");
                 let g = self.inner.lock().unwrap();
+                let who = g.who(&written).unwrap_or_default();
                 let Some(a) = g.agents.get(&who) else {
-                    return (format!("No agent called {who:?}."), true);
+                    return (
+                        format!("No agent called {written:?}. There are: {}.", g.team()),
+                        true,
+                    );
                 };
                 let mut out = vec![
                     Board::agent_line(a, agent),
@@ -630,7 +774,11 @@ impl Board {
                     g.files
                         .iter()
                         .map(|(n, f)| {
-                            format!("- {n} ({} characters, from {})", f.content.len(), f.by)
+                            format!(
+                                "- {n} ({} characters, from {})",
+                                f.content.len(),
+                                g.called(&f.by)
+                            )
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -650,11 +798,12 @@ fn short(n: u64) -> String {
     }
 }
 
-fn tools() -> Value {
+/// `person`: what the person is called, "person" when they haven't said.
+fn tools(person: &str) -> Value {
     let ro = json!({"readOnlyHint": true});
     json!([
-        {"name": "board_post", "description": "Post a message on the board, for anything that isn't a task (see board_assign and board_task). `to` is an agent's name (see board_agents), \"all\" for every agent, or \"person\" for the person watching. Keep it short and concrete; put long content in a file (board_put_file) and name the file.",
-         "inputSchema": {"type": "object", "properties": {"to": {"type": "string", "description": "An agent's name, \"all\", or \"person\"."}, "text": {"type": "string", "description": "The message."}}, "required": ["to", "text"]}},
+        {"name": "board_post", "description": format!("Post a message on the board, for anything that isn't a task (see board_assign and board_task). `to` is an agent's name (see board_agents), \"all\" for every agent, or {person:?} for the person watching. Keep it short and concrete; put long content in a file (board_put_file) and name the file."),
+         "inputSchema": {"type": "object", "properties": {"to": {"type": "string", "description": format!("An agent's name, \"all\", or {person:?}.")}, "text": {"type": "string", "description": "The message."}}, "required": ["to", "text"]}},
         {"name": "board_assign", "description": "Give an agent (or yourself) one piece of work. It goes on the team's shared task list, and the agent is woken with it.",
          "inputSchema": {"type": "object", "properties": {"to": {"type": "string", "description": "The agent's name."}, "title": {"type": "string", "description": "The piece in a few words."}, "detail": {"type": "string", "description": "Everything they need: what to make, file names, names and signatures other pieces will call, how to check it."}}, "required": ["to", "title"]}},
         {"name": "board_task", "description": "Move a task on the shared list: doing, done or blocked, with a short note. `done` and `blocked` also tell whoever gave you the task, so there is no need to post as well.",
@@ -693,7 +842,7 @@ fn answer(board: &Board, agent: &str, msg: &Value) -> Option<Value> {
             )
         }
         "ping" => ok(json!({})),
-        "tools/list" => ok(json!({"tools": tools()})),
+        "tools/list" => ok(json!({"tools": tools(&board.called("person"))})),
         "tools/call" => {
             let name = msg
                 .pointer("/params/name")
@@ -867,6 +1016,54 @@ mod tests {
         assert!(
             b.call("one", "board_task", &json!({"id": 1, "status": "finished"}))
                 .1
+        );
+    }
+
+    #[test]
+    fn a_renamed_agent_answers_to_both_names() {
+        let (b, mut rx) = board();
+        assert_eq!(b.rename("one", "Big Red").unwrap(), "one");
+        for to in ["Big Red", "big-red", "@BigRed", "one"] {
+            let (said, bad) = b.call("lead", "board_post", &json!({"to": to, "text": "hello"}));
+            assert!(!bad && said.ends_with("to Big Red."), "{to}: {said}");
+            assert_eq!(rx.try_recv().unwrap().to, "one");
+        }
+        assert!(
+            b.call("lead", "board_agents", &json!({}))
+                .0
+                .contains("- Big Red: worker")
+        );
+        let (said, bad) = b.call(
+            "lead",
+            "board_assign",
+            &json!({"to": "big red", "title": "x"}),
+        );
+        assert!(!bad && said.contains("Big Red has it"), "{said}");
+        // Names that would be mistaken for someone else's.
+        b.rename("person", "Sam").unwrap();
+        for bad in ["LEAD", "sam", "all", "The board", "", "a\nb", "\u{1F916}"] {
+            assert!(b.rename("one", bad).is_err(), "{bad:?}");
+        }
+        // Another agent may take a name that's been given up, and is found by it.
+        b.rename("lead", "one").unwrap();
+        assert_eq!(b.who("one").as_deref(), Some("lead"));
+        assert_eq!(b.who("Big Red").as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn the_person_goes_by_their_name() {
+        let (b, mut rx) = board();
+        b.rename("person", "Sam").unwrap();
+        for to in ["person", "sam", "Sam"] {
+            let (said, bad) = b.call("lead", "board_post", &json!({"to": to, "text": "done"}));
+            assert!(!bad && said.ends_with("to Sam."), "{said}");
+            assert_eq!(rx.try_recv().unwrap().to, "person");
+        }
+        assert!(tools(&b.called("person")).to_string().contains("Sam"));
+        assert!(
+            !b.call("one", "board_post", &json!({"to": "x", "text": "y"}))
+                .0
+                .contains("person")
         );
     }
 
