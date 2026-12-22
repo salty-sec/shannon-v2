@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.graphics.Rect;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 /**
  * A screen reader for emulator_tour.py: an accessibility service like TalkBack, on from start to end, that answers a
@@ -36,7 +37,11 @@ public class Reader extends AccessibilityService {
   private final BroadcastReceiver asked = new BroadcastReceiver() {
     @Override public void onReceive(Context c, Intent i) {
       StringBuilder out = new StringBuilder();
-      read(getRootInActiveWindow(), out);
+      AccessibilityNodeInfo screen = getRootInActiveWindow();
+      // Between two windows, such as when Android's own question comes up, none is the active one.
+      if (screen == null)
+        for (AccessibilityWindowInfo w : getWindows()) if (screen == null && w.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) screen = w.getRoot();
+      read(screen, out);
       setResult(1, out.append("\n@END").toString(), null);
     }
   };

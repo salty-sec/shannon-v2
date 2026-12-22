@@ -114,27 +114,24 @@ export default function App() {
   )
 }
 
-/** What a screen reader says as the screen in front of the person changes by itself. */
+/** What a screen reader says: which screen this is, and then what changes on it by itself. */
 function news(known: ReturnType<typeof useHome>['known'], screen: string, id: string, part: string): { text: string; about?: string | number } {
-  if (screen === 'session' && !part) {
+  if (part) return { text: part === 'changes' ? 'Changes screen' : 'Details screen' }
+  if (screen === 'session') {
     const s = known.sessions[id]
-    if (!s || s.ended) return { text: '' }
+    if (!s || s.ended) return { text: 'Conversation screen, ended' }
     if (s.waiting) return { text: `Needs your answer: ${s.waiting.text}`, about: s.waiting.id }
-    return { text: s.busy ? 'Betty is working.' : s.last ? 'Betty is ready for more.' : '' }
+    return { text: s.busy ? 'Betty is working.' : 'Betty is ready.' }
   }
-  if (screen === 'swarm' && id) {
-    const a = known.swarm.agents[id]
-    return { text: a ? `${id} is ${a.status}.` : '' }
-  }
+  if (screen === 'swarm' && id) return { text: `${id} is ${known.swarm.agents[id]?.status ?? 'gone'}.` }
   if (screen === 'swarm') {
     const m = known.swarm.messages.at(-1)
-    if (!m || m.from === 'person') return { text: '' }
+    if (!m || m.from === 'person') return { text: 'Swarm screen' }
     return { text: `${m.from} to ${m.to === 'person' ? 'you' : m.to}: ${m.text.length > 140 ? m.text.slice(0, 140) + '…' : m.text}`, about: m.id }
   }
-  if (screen === 'files') {
-    const n = known.files.length
-    return { text: n ? `${plural(n, 'file')} from your agents.` : '' }
-  }
+  if (screen === 'files') return { text: `Files screen, ${plural(known.files.length, 'file')} from your agents` }
+  if (screen === 'settings') return { text: 'Settings screen' }
+  if (screen === 'new') return { text: 'Screen for a new conversation' }
   const n = Object.values(known.sessions).filter((s) => s.waiting).length
-  return { text: screen === '' && n ? `${plural(n, 'conversation')} waiting for you.` : '' }
+  return { text: 'Sessions screen' + (n ? `, ${n} waiting for you` : '') }
 }

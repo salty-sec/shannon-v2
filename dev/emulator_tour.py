@@ -235,12 +235,19 @@ def tour(code):
     # Watching, which asks to notify.
     tap("Settings")
     tap("Tell me when something needs me")
-    time.sleep(1)
-    if any(n[0] == "Allow" for n in nodes()):
-        tap("Allow")
-    time.sleep(1.5)
+    find("Allow", kind="Button")
+    for _ in range(20):
+        if "WatchService" in shell(f"dumpsys activity services {APP}"):
+            break
+        # Android takes no notice of a tap while its question is still sliding in.
+        if any(n[0] == "Allow" for n in nodes()):
+            tap("Allow", kind="Button")
+        time.sleep(0.5)
+    else:
+        picture("lost")
+        raise SystemExit(f"it isn't watching; there was: {[n[0] for n in nodes()]}")
+    find("Settings")
     picture("10-settings")
-    assert "WatchService" in shell(f"dumpsys activity services {APP}"), "it isn't watching"
 
     # A swarm, left to work with the app closed.
     tap("Swarm")
@@ -274,9 +281,10 @@ def tour(code):
     tap("Swarm")
     picture("15-swarm-dark")
     shell("cmd uimode night no")
+    time.sleep(3)
 
-    # With a screen reader on, Android's web view can leave out what appeared last, such as a question, about every other
-    # time. The app works around it (Say in src/phone/parts.tsx), so ask a few more times.
+    # With a screen reader on, Android's web view often leaves out what appeared last, such as a question. The app works
+    # around it (Say in src/phone/parts.tsx), so ask a few more times.
     for n in range(int(os.environ.get("TOUR_QUESTIONS", "4"))):
         tap("Sessions")
         tap("New conversation")
