@@ -78,7 +78,7 @@ export function Say({ text, about }: { text: string; about?: string | number }) 
     return () => clearTimeout(t)
   }, [text, about])
   return (
-    <div className="said" role="status">
+    <div className="aloud" role="status">
       {said}
     </div>
   )
