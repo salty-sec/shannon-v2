@@ -188,7 +188,7 @@ class Session:
         self.words("One file and its tests. ", "thinking")
         self.write(file, content)
         self.step(wrote=640)
-        self.tool("bash", {"command": f"python3 -m unittest test_{file[:-3]} -q"}, "Ran 9 tests in 0.02s\n\nOK", seconds=2 if name == "tester" else 1)
+        self.tool("bash", {"command": f"python3 -m unittest test_{file[:-3]} -q"}, "Ran 9 tests in 0.02s\n\nOK", seconds=12 if name == "tester" else 1)
         self.mcp("board", "board_put_file", {"name": file, "content": content})
         self.mcp("board", "board_post", {"to": lead, "text": f"{file} is on the board; 9 tests pass."})
         self.words("Reported.")

@@ -153,7 +153,7 @@ jobs:
         run: |
           chmod +x built/shannon
           python3 dev/emulator_tour.py built/shannon built/shannon-phone-emulator.apk pictures
-        timeout-minutes: 15
+        timeout-minutes: 25
       - name: What the phone's log said
         if: failure()
         run: adb logcat -d | grep -iE 'shannon|AndroidRuntime|RustStdoutStderr|chromium' | tail -200
