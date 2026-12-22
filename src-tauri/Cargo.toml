@@ -24,6 +24,16 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 
+# The versions Tauri itself uses: glass.rs asks the desktop for blur through them, and `picture` draws the page.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+gdkwayland-sys = "0.18"
+webkit2gtk = "2.0"
+cairo-rs = { version = "0.18", features = ["png"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
 [profile.release]
 codegen-units = 1
 lto = true

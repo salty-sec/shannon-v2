@@ -13,21 +13,33 @@ It is named after Claude Shannon, who worked out how much signal fits through a 
 
 ## Where this project stands
 
-The first working version is here (milestone 5 of `docs/SPEC.md`). It runs on Linux with Tauri 2 and WebKitGTK, and
-it drives Betty in two ways:
+A working version is here (milestone 5 of `docs/SPEC.md`). It runs on Linux with Tauri 2 and WebKitGTK, and it drives
+Betty in two ways:
 
-- **Conversations.** Pick a project folder and one of Betty's model profiles, on this computer or on another one over
-  SSH, and work with the model: its words and thinking as they stream, each tool call with its output (edits shown as
-  differences, and the syntax checks' notes when a file doesn't parse), cards for approvals, questions and plans, the
-  permission mode and effort level, how full the context is, and the reading and writing speeds.
+- **Conversations.** Say what you want on the home screen, and choose the computer (this one, or another over SSH), the
+  folder, the model and how much it may do without asking. You see its words and thinking as they stream, each tool
+  call with its output (edits as differences, with the syntax checks' notes), and cards for approvals, questions and
+  plans. The panel beside the conversation has its **task list**, **what fills its context**, the **files it changed**
+  and a **live preview** of the pages it builds, from this computer or another.
 - **Swarms.** Several agents, each on a computer of your choosing with its own model, working together through a
-  message board that Shannon hosts. A coordinator takes your task, splits it and hands out the pieces; you watch every
-  agent's status, context and recent work, read the board, answer questions put to you, open any agent's whole
-  conversation, and see the files they hand each other. When an agent goes down, stalls or can't reach its model
-  server, the board says so and tells the coordinator, so nobody waits on it. `docs/swarm.md` explains it.
+  message board that Shannon hosts. You watch every agent's status, context and current task, the team's shared task
+  list, the board and the files they hand each other, and can open any agent's whole conversation. When an agent goes
+  down, stalls or can't reach its model server, the board says so and tells the coordinator, so nobody waits on it.
+  `docs/swarm.md` explains it.
 
-Still to come from the spec: the live preview of pages, voice input, the Running tab for background commands, session
-history and search, the command palette, and the settings screen beyond the palette switch.
+Around those:
+
+- **Voice input** in every message box, in conversations and in the swarm: press the microphone or Ctrl+M and talk. A
+  speech-to-text server of yours writes it down (`docs/voice.md`).
+- **Starting and stopping model servers**, on this computer and the others, for models whose profile says how
+  (`docs/servers.md`).
+- Your name, if you give one in Settings: the models call you by it. Agents in a swarm have names you choose, too.
+- Earlier conversations from every computer in the sidebar, to read again or carry on.
+- A command palette (Ctrl+K) for everything the app can do.
+- Settings: palettes, dark and light, how see-through the glass is, text size, motion, your name and voice, your computers
+  and their models, how conversations behave, sounds and notifications.
+- A window that is really see-through, with the desktop blurred behind it where the desktop can do that (KDE Plasma).
+  Elsewhere the background is kept nearly solid, so text stays readable.
 
 ## Building and running it
 

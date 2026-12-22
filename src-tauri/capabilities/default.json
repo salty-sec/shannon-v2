@@ -1,7 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do: Tauri's core, events, and choosing a folder.",
-  "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "description": "What the main window may do: Tauri's core, events, its own title bar (moving, resizing, minimizing, maximizing and closing the window), the light or dark theme, and choosing a folder.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-focus",
+    "dialog:allow-open"
+  ]
 }

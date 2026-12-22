@@ -43,8 +43,43 @@ The `.deb` and the AppImage end up under `src-tauri/target/release/bundle/`.
 
 ```sh
 npm run typecheck                          # the interface
-cd src-tauri && cargo clippy && cargo fmt --check
+cd src-tauri && cargo clippy --all-targets && cargo fmt --check && cargo test
 ```
+
+## The self-test
+
+Shannon can drive its own window: open the screens, hold a real conversation, carry on an earlier one, run a real
+swarm, and report what it found on standard output, one `PASS` or `FAIL` a line.
+
+```sh
+SHANNON_SELFTEST=1 npm run tauri dev -- --no-watch
+```
+
+`SHANNON_SELFTEST=window`, `conversation`, `history` or `swarm` (or several, with commas) runs only those parts.
+`history` carries on the conversation that `conversation` leaves behind. All but `window` use the models you have set up,
+so they need a running model server, and the swarm part uses the team saved in `swarm.json`. What to ask and where to work
+comes from `~/.config/shannon-v2/selftest.json`:
+
+```json
+{ "model": "part of a model's name", "folder": "/tmp/shannon-selftest", "pictures": "/tmp/shots", "swarmTask": "..." }
+```
+
+The conversation part approves what the model asks for, so give it a folder that holds nothing you need.
+
+Three parts need no model at all. `tests/run.sh` runs them with stand-ins for the model servers, the speech server and the
+microphone, in folders of their own, so nothing of yours is used or changed:
+
+```sh
+(cd src-tauri && cargo build)      # a development build, and Betty on your PATH
+npm run dev &                      # the interface
+tests/run.sh                       # all three, side by side; or tests/run.sh names, servers or voice
+```
+
+`names` renames agents while their swarm runs, `servers` starts and stops model servers (one of them broken), and `voice`
+talks into every kind of message box. `PICTURES=folder` keeps pictures of the screens.
+
+To work on the interface alone, run `npx vite` and open `http://127.0.0.1:1420` in a browser: outside the app it shows
+made-up conversations and a made-up swarm (`src/demo.ts`).
 
 ## Running a swarm without the window
 

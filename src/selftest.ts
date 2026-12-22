@@ -1,7 +1,10 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
-// real models, and reports each step on the back end's standard output, then quits. It checks what the spec asks of
-// the system's web view (glass and blur, the microphone, fonts), a whole conversation, and a whole swarm.
+// real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
+// conversation with its side panel, and a whole swarm. The parts called names, servers and voice need no real model:
+// tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
+import type { VoiceConfig } from './api'
+import { settings } from './settings'
 
 const say = (line: string) => invoke('report', { line })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -21,6 +24,18 @@ async function until<T>(what: string, f: () => T | null | undefined | false, min
 const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel)
 const $$ = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel))
 const byText = (sel: string, text: string) => $$(sel).find((e) => e.textContent?.trim().startsWith(text))
+const words = (sel: string) => $$(sel).map((e) => e.textContent?.replace(/\s+/g, ' ').trim()).filter(Boolean)
+const enter = (el: Element) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+
+/** Pick from one of the message box's menus, by the start of the choice's name. */
+async function choose(title: string, name: string) {
+  const button = await until(`the "${title}" menu`, () => $$('.pick').find((b) => b.title === title), 1)
+  if (button.textContent?.trim().startsWith(name)) return
+  button.click()
+  const item = await until(`${name} in "${title}"`, () => byText('.popup-menu button', name), 0.5)
+  item.click()
+  await sleep(200)
+}
 
 /** Set a React-controlled field's value the way typing would. */
 function fill(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
@@ -30,102 +45,420 @@ function fill(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, va
 }
 
 export interface SelftestOptions {
-  profile: string
+  /** The model's name as the menu shows it. */
+  model: string
   folder: string
   swarmTask: string
+  /** Where to save pictures of each screen (none when left out). */
+  pictures?: string
+  /** Leave the app open at the end. */
+  stay?: boolean
+  /** The speech server for the voice part. */
+  speech?: VoiceConfig
 }
 
-export async function selftest(o: SelftestOptions) {
+export async function selftest(o: SelftestOptions, parts: string) {
+  const wants = (part: string) => parts === '1' || parts.split(',').includes(part)
   let failed = 0
   const check = async (name: string, ok: boolean, detail = '') => {
     if (!ok) failed++
-    await say(`${ok ? 'PASS' : 'FAIL'} ${secs()} ${name}${detail ? ` — ${detail}` : ''}`)
+    await say(`${ok ? 'PASS' : 'FAIL'} ${secs()} ${name}${detail ? `: ${detail}` : ''}`)
+  }
+  let n = 0
+  const picture = async (name: string) => {
+    if (!o.pictures) return
+    await sleep(500)
+    await invoke('picture', { path: `${o.pictures}/${parts === '1' ? '' : parts + '-'}${String(++n).padStart(2, '0')}-${name}.png` }).catch((e) => say(`info: no picture of ${name}: ${e}`))
   }
   try {
-    // What the spec asks of WebKitGTK before the port: glass and blur, the microphone, fonts.
-    await check('web view: backdrop blur (glass)', CSS.supports('backdrop-filter', 'blur(4px)') || CSS.supports('-webkit-backdrop-filter', 'blur(4px)'))
-    await check('web view: color-mix (palettes)', CSS.supports('color', 'color-mix(in oklab, red 50%, blue)'))
-    await check('web view: microphone API (voice input)', !!navigator.mediaDevices?.getUserMedia)
-    await check('web view: iframes (live preview)', typeof HTMLIFrameElement !== 'undefined')
-    await say(`info: ${navigator.userAgent}`)
-    const bar = $('.bar') ?? $('.sidebar')
-    await say(`info: sidebar backdrop ${getComputedStyle($('.composer') ?? bar!).backdropFilter || '(none on this element)'}; fonts: ${getComputedStyle(document.body).fontFamily}`)
-
-    // A conversation, through the New conversation dialog.
-    byText('button', 'New conversation')!.click()
-    const folder = await until('the dialog', () => $<HTMLInputElement>('.dialog input[placeholder="~/code/my-project"]'))
-    fill(folder, o.folder)
-    const select = await until('the profiles', () => {
-      const s = $<HTMLSelectElement>('.dialog select')
-      return s && s.options.length > 1 && !s.disabled ? s : null
-    })
-    await check('profiles listed from betty profiles --json', select.options.length > 1, `${select.options.length} profiles`)
-    fill(select, o.profile)
-    await sleep(200)
-    byText('.dialog button', 'Start')!.click()
-    // Ready: the bar names the model (it comes from Betty's ready event); the conversation may already hold Betty's
-    // notices (the sandbox, tools left out), so the empty "Ready" placeholder isn't a sign to wait for.
-    await until('Betty to be ready', () => $$('.bar .chip').length >= 2 || $$('.empty h2').find((h) => h.textContent === 'Ready'), 2)
-    await check('conversation started; Betty ready', true, $$('.bar .chip').map((c) => c.textContent).join(' | '))
-    const box = await until('the message box', () => $<HTMLTextAreaElement>('.composer textarea'))
-    fill(box, 'Create hello.py that prints "hello from Shannon", run it with python3, and tell me exactly what it printed.')
-    await sleep(100)
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await until('the turn to start', () => $('.msg-user'), 1)
-    await check('request shown', !!$('.msg-user'))
-    // An approval card may come (default mode); allow whatever is asked.
-    const end = await until(
-      'the turn to end',
-      () => {
-        const allow = byText('.tool .ask button', 'Allow')
-        if (allow) allow.click()
-        return $('.turn-end')
-      },
-      6,
-    )
-    const tools = $$('.card.tool')
-    await check('turn ended', !!end, end.textContent ?? '')
-    await check('tool cards rendered', tools.length > 0, tools.map((t) => t.querySelector('.name')?.textContent + ': ' + t.querySelector('.what')?.textContent).join(' ; ').slice(0, 300))
-    const reply = $$('.msg-text').map((m) => m.textContent).join(' ')
-    await check('reply mentions the output', /hello from shannon/i.test(reply), reply.slice(0, 200))
-    await check('context gauge shows tokens', /\d/.test($('.gauge')?.textContent ?? ''), $('.gauge')?.textContent ?? '')
-
-    // A swarm, through the Swarm screen, with the saved setup.
-    byText('.side-item', 'Swarm')!.click()
-    const start = await until('the swarm setup', () => byText('button', 'Start the swarm'))
-    await sleep(2500) // the profile pickers load each computer's profiles
-    const rows = $$('.setup tbody tr').length
-    start.click()
-    await until('agent cards', () => $$('.agent').length >= rows || null, 2)
-    await until('every agent ready', () => ($$('.agent .dot.starting').length === 0 ? true : null), 3)
-    await check('swarm started', $$('.agent').length === rows, $$('.agent').map((a) => `${a.querySelector('.nm')?.textContent}: ${a.querySelector('.chip')?.textContent}, ${a.querySelector('.ctxline')?.textContent}`).join(' ; '))
-    const down = $$('.agent.down, .agent.error')
-    await check('no agent down at start', down.length === 0, down.map((a) => a.querySelector('.detail')?.textContent).join(' ; '))
-    fill($<HTMLTextAreaElement>('.board-compose textarea')!, o.swarmTask)
-    await sleep(100)
-    byText('.board-compose button', 'Send')!.click()
-    const report = await until('the coordinator to report to you', () => $$('.bm').find((m) => /→ person/.test(m.querySelector('.who')?.textContent ?? '') && !m.classList.contains('system')), 15)
-    await check('coordinator reported', !!report, report.querySelector('.text')?.textContent?.slice(0, 300))
-    await check('board shows messages', $$('.bm').length >= 3, `${$$('.bm').length} messages`)
-    await check('files listed', $$('.file').length > 0, $$('.file .fn').map((f) => f.textContent).join(', '))
-    $('.agent')!.click()
-    await until('the agent drawer', () => $('.drawer'))
-    await sleep(500)
-    await check('agent conversation opens from its card', $$('.drawer .card.tool, .drawer .msg-text').length > 0, `${$$('.drawer .card.tool').length} tool calls shown`)
-    byText('.bar button', 'Stop the swarm')?.click()
-    await sleep(3000)
+    if (wants('window')) await windowPart()
+    if (wants('conversation')) await conversationPart()
+    if (wants('history')) await historyPart()
+    if (wants('swarm')) await swarmPart()
+    // With stand-ins, whose names they know.
+    if (o.speech && wants('servers')) await serversPart()
+    if (o.speech && wants('names')) await namesPart()
+    if (o.speech && wants('voice')) await voicePart(o.speech)
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
     // What was on the screen, to see why.
-    const text = (sel: string) =>
-      $$(sel)
-        .map((x) => x.textContent?.trim())
-        .filter(Boolean)
-        .join(' | ')
-        .slice(0, 400)
-    await say(`screen: errors [${text('.err, .notice.error')}] sidebar [${text('.side-item')}] bar [${text('.bar .chip, .bar .title')}] headings [${text('.empty h2, .empty p')}] transcript items ${$$('.transcript > *').length}`)
+    await say(`screen: toasts [${words('.toast').join(' | ')}] bar [${words('.bar').join(' | ')}] notices [${words('.notice.error, .problems').join(' | ')}] agents [${words('.agent').join(' | ').slice(0, 600)}] last [${words('.transcript > *, .bm').slice(-2).join(' | ').slice(0, 400)}]`)
+    await picture('failed')
   }
   await say(failed ? `SELFTEST FAILED (${failed})` : 'SELFTEST PASSED')
-  await invoke('quit', { code: failed ? 1 : 0 })
+  if (!o.stay) await invoke('quit', { code: failed ? 1 : 0 })
+
+  async function windowPart() {
+    // The window: its glass, its own title bar, round lights.
+    const root = document.documentElement
+    await check('web view: colour mixing, blur, iframes', CSS.supports('color', 'color-mix(in oklab, red 50%, blue)') && (CSS.supports('backdrop-filter', 'blur(4px)') || CSS.supports('-webkit-backdrop-filter', 'blur(4px)')) && typeof HTMLIFrameElement !== 'undefined')
+    await say(`info: the desktop behind the window is ${root.dataset.behind}; glass ${root.dataset.glass}, window ${root.dataset.window}, ${innerWidth}x${innerHeight}`)
+    const bar = $('.titlebar')!.getBoundingClientRect().height
+    await check('title bar is slim', bar <= 44 && bar / innerHeight < 0.06, `${bar} of ${innerHeight} px`)
+    const lights = $$('.lights i').map((i) => i.getBoundingClientRect())
+    await check('lights are round', lights.every((r) => Math.abs(r.width - r.height) < 1), lights.map((r) => `${Math.round(r.width)}x${Math.round(r.height)}`).join(' '))
+    await check('fonts load', (await document.fonts.load('14px "Inter Variable"')).length > 0 && (await document.fonts.load('14px "JetBrains Mono Variable"')).length > 0)
+    await until('the computers to be looked at', () => $$('.machine').length > 0 && !$('.machine.checking'), 1)
+    await check('computers and models listed', words('.machine-model').length > 0, words('.machine').join(' ; '))
+    await picture('home')
+    // Time for a picture of the window as the desktop shows it, from outside.
+    if (o.pictures && document.hasFocus()) {
+      $('.win-btn[aria-label=Maximize]')!.click()
+      await sleep(1200)
+      await check('maximized: square corners, blur kept', root.dataset.window === 'maximized' && root.dataset.behind === 'blurred', `${innerWidth}x${innerHeight}`)
+      await say('info: in front, filling the screen')
+      await sleep(2500)
+      $('.win-btn[aria-label=Restore]')!.click()
+      await sleep(800)
+    }
+
+    // Settings, and back.
+    byText('.side-foot .side-item', 'Settings')!.click()
+    await until('Settings', () => $('.settings'), 0.2)
+    await picture('settings')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await sleep(200)
+    await check('Settings opens and closes', !$('.settings'))
+    // Each kind of glass, chosen in Settings; then the one it was.
+    const before = settings.get().look.glass
+    for (const glass of ['clear', 'solid', before]) {
+      byText('.side-foot .side-item', 'Settings')!.click()
+      ;(await until(`the ${glass} glass in Settings`, () => $<HTMLElement>(`.glass-pick.${glass}`), 0.2)).click()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await sleep(400)
+      const ground = getComputedStyle(root).getPropertyValue('--ground').trim()
+      await check(`glass changes to ${glass}`, root.dataset.glass === glass && settings.get().look.glass === glass, `ground ${ground}`)
+      if (o.pictures && document.hasFocus()) {
+        await say(`info: in front, glass ${glass}`)
+        await sleep(1800)
+      }
+    }
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await until('the command palette', () => $('.cmdk'), 0.2)
+    await check('command palette lists commands', $$('.cmdk-item').length > 10, `${$$('.cmdk-item').length} of them`)
+    await picture('commands')
+    enter($('.cmdk-input input')!)
+    await sleep(200)
+
+  }
+
+  async function conversationPart() {
+    // A conversation, from the message box on Home.
+    await until('the models to be listed', () => $$('.pick').some((b) => b.title === 'The model'), 1)
+    $$('.pick').find((b) => b.title.startsWith('The folder'))!.click()
+    await until('the folder menu', () => byText('.popup-menu button', 'Type a path'), 0.2).then((b) => b.click())
+    const path = await until('the folder box', () => $<HTMLInputElement>('input.path'), 0.2)
+    // A folder of its own each time, so files from an earlier run don't change what the model does.
+    fill(path, `${o.folder}/${Date.now().toString(36)}`)
+    path.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    await sleep(200)
+    await choose('The model', o.model)
+    fill(await until('the message box', () => $<HTMLTextAreaElement>('.composer textarea'), 0.2), 'Keep a task list. 1) Write page.html, a small page with a heading that says "hello from Shannon" on a coloured background. 2) Write count.py, which prints how many characters page.html has. 3) Run count.py. Then tell me the number.')
+    await sleep(100)
+    enter($('.composer textarea')!)
+    // The folder is new, so Shannon asks before making it.
+    ;(await until('the question about the folder', () => byText('.modal .btn', 'Make it'), 0.5)).click()
+    await until('the turn to start', () => $('.said:not(.next)'), 2)
+    await check('a conversation starts from Home', true, words('.bar h2').join())
+    // Default mode asks before changes: allow whatever comes.
+    let asked = 0
+    let shot = false
+    const end = await until('the turn to end', () => {
+      const allow = byText('.ask.in-tool .btn', 'Allow')
+      if (allow) {
+        if (!shot) (shot = true), void picture('approval')
+        asked++
+        setTimeout(() => allow.click(), 900)
+      }
+      return $('.turn')
+    }, 10)
+    await check('turn ended', !!end, end.textContent ?? '')
+    await check('approvals asked for and given', asked > 0, String(asked))
+    await check('tool steps shown', $$('.tool').length > 1, words('.tool-head').join(' ; ').slice(0, 400))
+    await check('context shown in the header', /\d.*\//.test($('.context-pill')?.textContent ?? ''), $('.context-pill')?.textContent ?? '')
+    const tab = async (name: string) => {
+      byText('.panel [role=tab]', name)!.click()
+      await sleep(700)
+    }
+    if (!$('.panel')) $$('.icon-btn').find((b) => b.title.includes('side panel'))!.click()
+    await sleep(300)
+    await tab('Tasks')
+    await check('its task list shows in the panel', $$('.panel .tasks li').length > 1, words('.panel .tasks li').join(' ; '))
+    await picture('tasks')
+    await tab('Context')
+    await check('what fills the context', $$('.share-list > div').length > 3, words('.share-list > div').join(' ; '))
+    await picture('context')
+    await tab('Changes')
+    await check('changed files', $$('.changed').length > 1, words('.changed > button').join(' ; '))
+    await tab('Preview')
+    await sleep(1500)
+    const frame = $<HTMLIFrameElement>('.stage iframe')
+    const got = frame ? await fetch(frame.src).then((r) => r.status, () => 'not reachable from here') : 'no frame'
+    await check('preview shows the page', !!frame, `${frame?.src.replace(/\/[0-9a-f]{16,}\//, '/…/')} (${got})`)
+    await picture('preview')
+  }
+
+  async function historyPart() {
+    // The newest conversation on this computer, opened from the sidebar, read, and carried on.
+    byText('.side-item', 'Home')!.click()
+    await until('Home', () => $('.home-in') && !$('.said'), 0.2)
+    const row = await until('the saved conversations', () => $$('.side-list button.side-item.two').find((b) => /^Keep a task list/.test(b.textContent ?? '')), 1)
+    row.click()
+    await until('the saved conversation', () => $$('.said').length > 0 && $$('.tool').length > 1, 0.5)
+    await check('a saved conversation opens', true, `${$$('.said').length} request, ${$$('.tool').length} steps, ${words('.context-pill').join('')}`)
+    const turns = $$('.turn').length
+    fill($<HTMLTextAreaElement>('.composer textarea')!, 'Without using any tools: which two files did you write? One short sentence.')
+    await sleep(100)
+    enter($('.composer textarea')!)
+    await until('the answer', () => $$('.turn').length > turns, 3)
+    await sleep(300)
+    const answer = $$('.md').pop()?.textContent ?? ''
+    await check('it carries on where it left off', /page\.html/.test(answer) && /count\.py/.test(answer), answer.slice(0, 200))
+    await picture('carried-on')
+  }
+
+  async function swarmPart() {
+    // A swarm, with the saved team.
+    await until('the sidebar', () => byText('.side-item', 'Swarm'), 1)
+    byText('.side-item', 'Swarm')!.click()
+    await until('the team', () => $$('.crew-card').length > 1, 0.5)
+    await until("the team's models", () => $$('.crew-card .pick.empty').length === 0, 1)
+    await sleep(500)
+    await check('no problems with the team', !$('.problems'), words('.problems li').join(' '))
+    await picture('team')
+    const team = $$('.crew-card').length
+    fill($<HTMLTextAreaElement>('.swarm-setup textarea')!, o.swarmTask)
+    await sleep(100)
+    enter($('.swarm-setup textarea')!)
+    await until('agent cards', () => $$('.agent').length >= team, 2)
+    await until('every agent ready', () => $$('.agent.starting').length === 0, 3)
+    await check('swarm started', $$('.agent.down, .agent.error').length === 0, words('.agent').join(' ; ').slice(0, 500))
+    await until('a shared task', () => $$('.board-task').length > 0, 10)
+    await sleep(4000)
+    await picture('swarm-tasks')
+    $$('.agent')[1].click()
+    await until("the agent's panel", () => $('.agent-panel .tool, .agent-panel .md, .agent-panel .think'), 5)
+    await check("an agent's own conversation opens from its card", true, words('.agent-panel .agent-name').join())
+    await picture('swarm-agent')
+    $<HTMLElement>('.agent-panel [aria-label=Close]')!.click()
+    // The coordinator may write to the person along the way: its report is what comes once every task is done.
+    const toYou = () => $$('.bm.message').filter((m) => /to You/.test(m.querySelector('.bm-who')?.textContent ?? ''))
+    await until('every task to be done', () => $$('.board-task').length > 0 && $$('.board-task:not(.done)').length === 0, 25)
+    await until('the coordinator to finish', () => $$('.agent.working').length === 0 && toYou().length > 0, 10)
+    const report = toYou().pop()!
+    await check('coordinator reported', true, report.querySelector('.bm-text')?.textContent?.slice(0, 400))
+    await check('tasks tracked', $$('.board-task.done').length > 0, words('.board-task summary').join(' ; '))
+    await check('context shown for every agent', words('.agent .ring b').every((t) => /%/.test(t)), words('.agent .ring b').join(' '))
+    await check('files listed', $$('.board-file').length > 0, words('.board-file code').join(', '))
+    await picture('swarm-done')
+    if (!o.stay) {
+      byText('.bar .btn', 'Stop the swarm')!.click()
+      ;(await until('the question', () => $<HTMLElement>('.modal .btn.danger'), 0.2)).click()
+      await until('the swarm to stop', () => $('.swarm-setup'), 1)
+      await check('swarm stopped', true)
+    }
+  }
+
+  function key(k: string, more: KeyboardEventInit = {}) {
+    ;(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }))
+  }
+  /** Settings, at one of its sections. */
+  async function openSection(name: string) {
+    if (!$('.settings')) byText('.side-foot .side-item', 'Settings')!.click()
+    ;(await until(`${name} in Settings`, () => byText('.settings nav button', name), 0.2)).click()
+    await sleep(200)
+  }
+  function labelled(label: string) {
+    return $<HTMLInputElement>(`[aria-label="${label}"]`)
+  }
+  function box() {
+    return $<HTMLTextAreaElement>('.composer textarea')!
+  }
+  async function send(text: string) {
+    fill(box(), text)
+    await sleep(100)
+    enter(box())
+  }
+  /** Start a stand-in from its card, unless it runs. */
+  async function running(name: string) {
+    byText('.side-item', 'Home')!.click()
+    await until('the models', () => $$('.machine-model').length > 0, 0.5)
+    if (labelled(`Start ${name}`)) labelled(`Start ${name}`)!.click()
+    await until(`${name} to run`, () => labelled(`Stop ${name}`), 0.5)
+  }
+
+  async function serversPart() {
+    byText('.side-item', 'Home')!.click()
+    await until('the models', () => $$('.machine-model').length >= 3, 1)
+    await check('each model can be started', !!labelled('Start Stand-in One') && !!labelled('Start Stand-in Two') && !!labelled('Start Broken'), words('.machine-model').join(' ; '))
+    await choose('The model', 'Stand-in One')
+    await check('home says the chosen model isn’t running', /Stand-in One isn’t running on Here/.test(words('.not-running').join()), words('.not-running').join())
+    await picture('not-running')
+
+    labelled('Start Stand-in One')!.click()
+    await until('it to say it is starting', () => /Starting/.test(words('.server-job').join()), 0.1)
+    await until('Stand-in One to run', () => labelled('Stop Stand-in One'), 0.5)
+    await sleep(100)
+    await check('it starts', !$('.not-running') && /Stand-in One.*running/.test(words('.machine-model').join(' ; ')), words('.toast').join())
+
+    // A second one asks first.
+    labelled('Start Stand-in Two')!.click()
+    const ask = await until('the question', () => $('[role=alertdialog]'), 0.2)
+    await check('a second model asks what to do with the first', /Stand-in One is running on Here/.test(ask.textContent ?? ''), words('.modal-actions .btn').join(' | '))
+    await picture('second-model')
+    byText('.modal-actions .btn', 'Stop Stand-in One first')!.click()
+    await until('Stand-in Two to run', () => labelled('Stop Stand-in Two'), 0.6)
+    await check('the first is stopped, then the second starts', !!labelled('Start Stand-in One'), words('.machine-model').join(' ; '))
+
+    // One that fails says why.
+    labelled('Start Broken')!.click()
+    ;(await until('the question', () => byText('.modal-actions .btn', 'Run both'), 0.2)).click()
+    const why = await until('the reason', () => $('.server-trouble pre'), 0.5)
+    await check('a failed start says why', /^The model server couldn't be started[^]*out of memory/.test(why.textContent ?? ''), why.textContent?.slice(0, 300))
+    await picture('failed-start')
+
+    // Settings has the same buttons; a model in use asks before it's stopped.
+    await choose('The model', 'Stand-in Two')
+    await send('Who are you working with?')
+    await until('the answer', () => $$('.turn').length > 0, 0.5)
+    await openSection('Computers and models')
+    ;(await until('Stop in Settings', () => $<HTMLElement>('.settings [aria-label="Stop Stand-in Two"]'), 0.4)).click()
+    const inUse = await until('the question', () => $('[role=alertdialog]'), 0.2)
+    await check('stopping a model in use asks first', /Who are you working with/.test(inUse.textContent ?? ''), inUse.textContent ?? '')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await sleep(200)
+    await check('Escape answers the question and leaves Settings open', !$('[role=alertdialog]') && !!$('.settings'))
+    $<HTMLElement>('.settings [aria-label="Stop Stand-in Two"]')!.click()
+    ;(await until('the question', () => byText('.modal-actions .btn', 'Stop Stand-in Two'), 0.2)).click()
+    await until('it to stop', () => $('.settings [aria-label="Start Stand-in Two"]'), 0.5)
+    await picture('settings-computers')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await until('the conversation to say so', () => /Stand-in Two isn’t running/.test(words('.session .not-running').join()), 0.2)
+    await check('the conversation says its model isn’t running, and can start it', !!$('.session .not-running [aria-label="Start Stand-in Two"]'))
+    await picture('conversation-not-running')
+  }
+
+  async function namesPart() {
+    await running('Stand-in One')
+    await choose('The model', 'Stand-in One')
+    await openSection('You and your voice')
+    fill(labelled('Your name')!, 'Sam')
+    await sleep(500)
+    await picture('settings-you')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await until('home to say hello', () => /make, Sam\?/.test(words('.hello h1').join()), 0.1)
+    const turns = $$('.turn').length
+    await send('Who are you working with?')
+    const answer = await until('the answer', () => $$('.md').find((m, i) => i >= turns && /working with|told me/.test(m.textContent ?? '')), 0.5)
+    await check('a conversation’s model is told the name', /working with Sam\./.test(answer.textContent ?? ''), answer.textContent ?? '')
+
+    // The team: names with spaces, set where it's put together.
+    byText('.side-item', 'Swarm')!.click()
+    await until('the team', () => $$('.crew-card').length === 2, 0.5)
+    const names = () => $$('.crew-name input') as HTMLInputElement[]
+    fill(names()[1], 'sam')
+    await until('the clash to be noticed', () => /what you’re called/.test(words('.problems').join()), 0.1)
+    fill(names()[0], 'Ada')
+    fill(names()[1], 'Big Red')
+    await until('no problems', () => !$('.problems'), 0.5)
+    await picture('team-names')
+    fill($<HTMLTextAreaElement>('.swarm-setup textarea')!, 'for big red: write a haiku')
+    await sleep(100)
+    enter($('.swarm-setup textarea')!)
+    await until('the task to be done', () => $$('.board-task.done').length === 1, 1)
+    await check('cards and board use the names', words('.agent-name b').join() === 'Ada,Big Red' && /Ada to Big Red/.test(words('.bm').join(' ')), words('.bm-who, .bm.task').join(' ; '))
+    await check('the board calls the person by name', /^Sam to Ada/.test(words('.bm-who').join(' ')), words('.bm-who')[0])
+    const about = await until('word that it is done', () => words('.bm').find((b) => /^I read|to Sam/.test(b)), 0.5)
+    await check('the coordinator writes to the person by name', /^Ada to Sam/.test(about), about.slice(0, 160))
+
+    // Another name while it runs.
+    await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
+    labelled('Rename Big Red')!.click()
+    const field = await until('the name to be editable', () => $<HTMLInputElement>('.agent-panel .rename'), 0.2)
+    fill(field, 'Ada')
+    await sleep(50)
+    enter(field)
+    await until('the refusal', () => /Another agent is called Ada/.test(words('.toast').join()), 0.2)
+    labelled('Rename Big Red')!.click()
+    fill(await until('the name again', () => $<HTMLInputElement>('.agent-panel .rename'), 0.2), 'Clifford')
+    await sleep(50)
+    enter($('.agent-panel .rename')!)
+    await until('the new name', () => words('.agent-name b').includes('Clifford'), 0.2)
+    await check('a renamed agent’s old messages carry its new name', /Ada to Clifford/.test(words('.bm.task').join(' ')) && /Big Red is now called Clifford/.test(words('.bm.system').join(' ')), words('.bm.system').join(' ; '))
+    $<HTMLElement>('.agent-panel [aria-label=Close]')!.click()
+    const said = $$('.bm').length
+    await send('What did you hear?')
+    const heard = await until('what the coordinator was told', () => words('.bm').slice(said).find((b) => /I read:/.test(b)), 0.5)
+    await check('the others are told of a new name with their next message', /\(Big Red is called Clifford from now on\.\)/.test(heard), heard.slice(0, 300))
+    await check('messages reach a model with the person’s name', /from Sam, the person you work for/.test(heard))
+    await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
+    await send('for Clifford: write another')
+    await until('the second task', () => $$('.board-task.done').length === 2, 0.5)
+    await check('the team works under the new name', $$('.board-task').every((t) => /Clifford/.test(t.textContent ?? '')), words('.board-task').join(' ; '))
+    await picture('swarm-names')
+    byText('.bar .btn', 'Stop the swarm')!.click()
+    ;(await until('the question', () => $<HTMLElement>('.modal .btn.danger'), 0.2)).click()
+    await until('the swarm to stop', () => $('.swarm-setup'), 0.5)
+  }
+
+  async function voicePart(speech: VoiceConfig) {
+    // Not set up: the microphone leads to where it is.
+    byText('.side-item', 'Home')!.click()
+    ;(await until('the microphone', () => $<HTMLElement>('.home .mic'), 0.2)).click()
+    await until('its settings', () => labelled('Speech server’s address'), 0.2)
+    fill(labelled('Speech server’s address')!, speech.url)
+    fill(labelled('Command that starts it')!, speech.start)
+    fill(labelled('Command that stops it')!, speech.stop)
+    await sleep(500)
+    byText('.try-voice .btn', 'Try it')!.click()
+    await until('it to listen', () => $('.try-voice .voice.listening'), 0.2)
+    await sleep(1500)
+    byText('.try-voice .btn', 'Done')!.click()
+    await until('the words', () => /seconds? of talking/.test(words('.try-voice').join()), 0.5)
+    await check('Settings tries it, starting the speech server', true, words('.try-voice').join())
+    await picture('settings-voice')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await sleep(300)
+
+    /** Talk into the message box that's on the screen, with words already in it. */
+    const talk = async (where: string, seconds: number) => {
+      fill(box(), 'before after')
+      await sleep(100)
+      box().focus()
+      box().setSelectionRange(6, 6)
+      key('m', { ctrlKey: true })
+      await until(`${where} to listen`, () => $('.composer .voice.listening'), 0.2)
+      await sleep(seconds * 1000)
+      const loud = Math.max(...$$('.meter i').map((i) => Number(/scaleY\(([\d.]+)\)/.exec(i.style.transform)?.[1] ?? 0)))
+      if (where === 'home') await picture('listening')
+      key('m', { ctrlKey: true })
+      const said = await until('the words', () => !$('.composer .voice') && /talking/.test(box().value) && box().value, 0.5)
+      await check(`${where}: what was said goes in at the cursor`, /^before \d+ seconds? of talking after$/.test(said) && loud > 0.3, `${said} (loudest ${loud})`)
+      fill(box(), '')
+    }
+    await talk('home', 2)
+
+    // Escape forgets it, and nothing else.
+    key('m', { ctrlKey: true })
+    await until('it to listen', () => $('.composer .voice.listening'), 0.2)
+    await sleep(500)
+    key('Escape')
+    await sleep(400)
+    await check('Escape drops it', !$('.composer .voice') && box().value === '')
+
+    await running('Stand-in One')
+    await choose('The model', 'Stand-in One')
+    await send('Who are you working with?')
+    await until('the answer', () => $('.session .md'), 0.5)
+    await talk('a conversation', 1.2)
+    byText('.side-item', 'Swarm')!.click()
+    await until('the team', () => $$('.crew-card').length === 2, 0.5)
+    await talk('the swarm’s setup', 1.2)
+    await until('no problems', () => !$('.problems'), 0.5)
+    byText('.composer .btn', 'Start without')!.click()
+    await until('the board', () => $('.messages-pane textarea'), 0.5)
+    await talk('the swarm’s board', 1.2)
+    await picture('swarm-voice')
+  }
 }
