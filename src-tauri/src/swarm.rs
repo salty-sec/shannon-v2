@@ -1,0 +1,877 @@
+//! A swarm: several Betty agents, each on the computer of its choosing, working together through the board.
+//!
+//! Shannon runs every agent itself (Betty over SSH for another computer), so it sees all of each agent's events: the
+//! app can show any agent's whole conversation, and the board knows how full each agent's context is and when it
+//! last showed a sign of life. Messages on the board become an agent's next request; a question an agent asks goes to
+//! whoever it reports to, and their reply comes back as the answer. When an agent goes down (its process ends), stalls
+//! (nothing from it for a while mid-turn) or can't reach its model server, the board tells the coordinator, so nobody
+//! waits on it.
+
+use crate::{
+    agent::{self, Agent, Launch, Output, sh_quote},
+    board::{self, AgentInfo, Board, Emit, Message, Question},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, oneshot};
+
+/// One agent in a swarm, as the person sets it up.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentSpec {
+    pub name: String,
+    /// "coordinator" or "worker".
+    pub role: String,
+    /// An SSH destination, or empty for this computer.
+    #[serde(default)]
+    pub host: String,
+    /// What to call the computer on the board.
+    #[serde(default)]
+    pub machine: String,
+    /// A Betty profile on that computer.
+    pub profile: String,
+    /// The agent's work folder there (`~/` allowed).
+    pub workdir: String,
+    /// The model, as people should see it (never shown to the models).
+    #[serde(default)]
+    pub model: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SwarmConfig {
+    pub agents: Vec<AgentSpec>,
+    /// Minutes mid-turn with nothing from an agent before the board calls it stalled.
+    #[serde(default = "default_stall")]
+    pub stall_minutes: f64,
+}
+
+fn default_stall() -> f64 {
+    5.0
+}
+
+const COORDINATOR: &str = "# Your part in a team
+
+You are `{name}`, the coordinator of a small team of agents. Each agent runs on its own computer with its own model,
+and you reach one another only through the message board: the board_* tools. The person who set up the team watches
+the board and gives you tasks there.
+
+- When a task arrives, look at who is on the board (board_agents) and split the task into pieces that can be done
+  separately. Give each worker one clear, self-contained piece with board_post: what to make, the exact file names,
+  the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too.
+- The others can't see your folder, and you can't see theirs. Work moves between computers only as board files
+  (board_put_file, board_get_file).
+- After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
+  when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
+  over and over.
+- Agents differ in speed. One that board_agents shows as working and heard from recently is busy, not stuck; give
+  the slower ones the pieces that reward careful thought. One that is down, stalled or in error won't answer: do its
+  piece yourself or give it to another worker, and say so on the board.
+- Check what comes back: put the pieces together here and run them, and send a piece back with what's wrong if it
+  doesn't work.
+- When the whole task is done and checked, put the finished files on the board and post a short report to \"person\":
+  what was built, how you checked it, and which board files hold it.
+- Keep messages short and concrete; code and long text go in files. Post only when you have work to give, a result,
+  a question or a problem: no thanks or acknowledgements, since every message wakes whoever it goes to.";
+
+const WORKER: &str = "# Your part in a team
+
+You are `{name}`, a worker on a small team of agents. Each agent runs on its own computer with its own model, and you
+reach one another only through the message board: the board_* tools. The coordinator, `{coordinator}`, gives you
+tasks there.
+
+- Do the task you're given here, in this folder, and check it: run it, run its tests.
+- Hand your work over as board files (board_put_file), named as the task asks, then post a short report to
+  `{coordinator}` with board_post: what you made, the file names, and how you checked it.
+- The others can't see this folder; files from them come through board_get_file.
+- If the task is unclear or can't be done as asked, ask `{coordinator}` (your question tool reaches them) or say so
+  with board_post, rather than guessing.
+- After reporting, end your turn. You are woken when the next message arrives for you.
+- Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
+  whoever it goes to.";
+
+/// An agent while the swarm runs.
+struct Live {
+    agent: Option<Agent>,
+    spec: AgentSpec,
+    busy: bool,
+    queue: Vec<Message>,
+    posted: bool,
+    woken_by: BTreeSet<String>,
+    reply: String,
+    thinking: usize,
+    last_event: Instant,
+    /// The health note last posted about it (so each is posted once): stalled, down, error.
+    noted: Option<String>,
+    stderr: Vec<String>,
+}
+
+pub struct Swarm {
+    pub board: Arc<Board>,
+    live: Mutex<HashMap<String, Live>>,
+    /// Messages for agents still starting, delivered once they're up.
+    early: Mutex<HashMap<String, Vec<Message>>>,
+    coordinator: String,
+    stall: Duration,
+    stop_server: Mutex<Option<oneshot::Sender<()>>>,
+    emit: Emit,
+    /// Set when the person stops the swarm: agents ending then are stopped, not down.
+    stopping: std::sync::atomic::AtomicBool,
+}
+
+fn session_of(name: &str) -> String {
+    format!("swarm:{name}")
+}
+
+impl Swarm {
+    pub async fn start(emit: Emit, config: SwarmConfig) -> Result<Arc<Swarm>, String> {
+        let coordinators: Vec<&AgentSpec> = config
+            .agents
+            .iter()
+            .filter(|a| a.role == "coordinator")
+            .collect();
+        if coordinators.len() != 1 {
+            return Err("A swarm needs exactly one coordinator.".into());
+        }
+        let mut names = BTreeSet::new();
+        for a in &config.agents {
+            let ok = !a.name.is_empty()
+                && a.name.len() <= 32
+                && a.name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && !["all", "person", "board"].contains(&a.name.as_str());
+            if !ok {
+                return Err(format!(
+                    "{:?} can't be an agent's name: use letters, digits, - and _.",
+                    a.name
+                ));
+            }
+            if !names.insert(a.name.clone()) {
+                return Err(format!("Two agents are called {}.", a.name));
+            }
+        }
+        let coordinator = coordinators[0].name.clone();
+        let (deliver, mut delivered) = mpsc::unbounded_channel::<Message>();
+        let board = Board::new(emit.clone(), deliver);
+        let (port, stop) = board::serve(board.clone()).await?;
+        let swarm = Arc::new(Swarm {
+            board: board.clone(),
+            live: Mutex::new(HashMap::new()),
+            early: Mutex::new(HashMap::new()),
+            coordinator: coordinator.clone(),
+            stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
+            stop_server: Mutex::new(Some(stop)),
+            stopping: std::sync::atomic::AtomicBool::new(false),
+            emit: emit.clone(),
+        });
+        for spec in &config.agents {
+            let key = uuid::Uuid::new_v4().simple().to_string();
+            board.add_agent(
+                AgentInfo {
+                    name: spec.name.clone(),
+                    role: spec.role.clone(),
+                    machine: if spec.machine.is_empty() {
+                        if spec.host.is_empty() {
+                            "this computer".into()
+                        } else {
+                            spec.host.clone()
+                        }
+                    } else {
+                        spec.machine.clone()
+                    },
+                    model: if spec.model.is_empty() {
+                        spec.profile.clone()
+                    } else {
+                        spec.model.clone()
+                    },
+                    status: "starting".into(),
+                    session: session_of(&spec.name),
+                    ..Default::default()
+                },
+                key.clone(),
+            );
+            let s = swarm.clone();
+            let spec = spec.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = s.launch(&spec, port, &key).await {
+                    s.board.update(&spec.name, |a| {
+                        a.status = "down".into();
+                        a.detail = e.clone();
+                    });
+                    s.board
+                        .activity(&spec.name, "error", &format!("couldn't start: {e}"));
+                    if spec.name != s.coordinator {
+                        s.note(
+                            &spec.name,
+                            "down",
+                            &format!("{} couldn't start ({e}). Don't wait for it.", spec.name),
+                        );
+                    }
+                }
+            });
+        }
+        // Deliver messages as they're posted.
+        let s = swarm.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(m) = delivered.recv().await {
+                s.deliver(m);
+            }
+        });
+        // Watch the agents' health.
+        let s = Arc::downgrade(&swarm);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let Some(s) = s.upgrade() else { break };
+                s.check_health();
+            }
+        });
+        Ok(swarm)
+    }
+
+    async fn launch(
+        self: &Arc<Self>,
+        spec: &AgentSpec,
+        port: u16,
+        key: &str,
+    ) -> Result<(), String> {
+        let settings =
+            format!("[mcp.servers.board]\nurl = \"http://127.0.0.1:{port}/mcp/{key}\"\n");
+        let host = (!spec.host.trim().is_empty()).then(|| spec.host.trim().to_string());
+        let (settings_path, workdir) = match &host {
+            None => {
+                let dir = agent::state_dir().join("swarm");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let path = dir.join(format!("{}.toml", spec.name));
+                write_private(&path, &settings)?;
+                let wd = expand_home(&spec.workdir);
+                std::fs::create_dir_all(&wd).map_err(|e| format!("couldn't make {wd}: {e}"))?;
+                (path.display().to_string(), wd)
+            }
+            Some(h) => {
+                let wd = if let Some(rest) = spec.workdir.strip_prefix("~/") {
+                    format!("$HOME/{}", sh_quote(rest))
+                } else {
+                    sh_quote(&spec.workdir)
+                };
+                let script = format!(
+                    "set -e; d=\"$HOME/.local/state/shannon-v2/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{name}.toml\"; \
+                     cd {wd} && pwd; echo \"$d/{name}.toml\"",
+                    name = spec.name
+                );
+                let out = agent::run(Some(h), &script, Some(&settings)).await?;
+                let mut lines = out.lines();
+                let wd = lines.next().unwrap_or_default().to_string();
+                let path = lines.next().unwrap_or_default().to_string();
+                (path, wd)
+            }
+        };
+        let role = if spec.role == "coordinator" {
+            COORDINATOR
+        } else {
+            WORKER
+        };
+        let role = role
+            .replace("{name}", &spec.name)
+            .replace("{coordinator}", &self.coordinator);
+        let launch = Launch {
+            host: host.clone(),
+            cwd: workdir,
+            profile: spec.profile.clone(),
+            args: vec![
+                "--yes".into(),
+                "--settings".into(),
+                settings_path,
+                "--append-prompt".into(),
+                role,
+            ],
+            forward_port: host.as_ref().map(|_| port),
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
+        let agent = Agent::start(&launch, tx)?;
+        self.live.lock().unwrap().insert(
+            spec.name.clone(),
+            Live {
+                agent: Some(agent),
+                spec: spec.clone(),
+                busy: false,
+                queue: self
+                    .early
+                    .lock()
+                    .unwrap()
+                    .remove(&spec.name)
+                    .unwrap_or_default(),
+                posted: false,
+                woken_by: BTreeSet::new(),
+                reply: String::new(),
+                thinking: 0,
+                last_event: Instant::now(),
+                noted: None,
+                stderr: Vec::new(),
+            },
+        );
+        let s = self.clone();
+        let name = spec.name.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(out) = rx.recv().await {
+                s.handle(&name, out);
+            }
+        });
+        Ok(())
+    }
+
+    /// Post the board's own note about an agent's health to the coordinator (once per state).
+    fn note(&self, about: &str, state: &str, text: &str) {
+        {
+            let mut g = self.live.lock().unwrap();
+            if let Some(l) = g.get_mut(about) {
+                if l.noted.as_deref() == Some(state) {
+                    return;
+                }
+                l.noted = Some(state.into());
+            }
+        }
+        let to = if about == self.coordinator {
+            "person"
+        } else {
+            self.coordinator.as_str()
+        };
+        self.board.post("board", to, text, "system");
+    }
+
+    fn handle(self: &Arc<Self>, name: &str, out: Output) {
+        if self.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            // The person stopped the swarm: what agents say on the way out changes nothing on the board.
+            if let Output::Event(e) = out {
+                (self.emit)(
+                    "betty-event",
+                    json!({"session": session_of(name), "event": e}),
+                );
+            }
+            return;
+        }
+        let event = match out {
+            Output::Event(e) => e,
+            Output::Note(line) => {
+                let mut g = self.live.lock().unwrap();
+                if let Some(l) = g.get_mut(name) {
+                    l.stderr.push(line);
+                    if l.stderr.len() > 12 {
+                        l.stderr.remove(0);
+                    }
+                }
+                return;
+            }
+            Output::Exited(code) => {
+                let last = {
+                    let mut g = self.live.lock().unwrap();
+                    let Some(l) = g.get_mut(name) else { return };
+                    l.agent = None;
+                    l.busy = false;
+                    l.stderr
+                        .iter()
+                        .rev()
+                        .find(|s| !s.trim().is_empty())
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                let stopped = self
+                    .board
+                    .agent(name)
+                    .is_some_and(|a| a.status == "stopped");
+                if stopped {
+                    return;
+                }
+                let why = match code {
+                    Some(c) => format!("its Betty process ended (exit code {c})"),
+                    None => "its Betty process was killed".into(),
+                };
+                let detail = if last.is_empty() {
+                    why.clone()
+                } else {
+                    format!("{why}: {last}")
+                };
+                self.board.update(name, |a| {
+                    a.status = "down".into();
+                    a.detail = detail.clone();
+                });
+                self.board.activity(name, "error", &detail);
+                self.note(
+                    name,
+                    "down",
+                    &format!(
+                        "{name} is down: {detail}. Don't wait for it; do its part another way."
+                    ),
+                );
+                return;
+            }
+        };
+        let session = session_of(name);
+        (self.emit)(
+            "betty-event",
+            json!({"session": session, "event": event.clone()}),
+        );
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        let was_stalled = {
+            let mut g = self.live.lock().unwrap();
+            let Some(l) = g.get_mut(name) else { return };
+            l.last_event = Instant::now();
+            let stalled = l.noted.as_deref() == Some("stalled");
+            if stalled {
+                l.noted = None;
+            }
+            stalled
+        };
+        if was_stalled {
+            self.board.post(
+                "board",
+                &self.coordinator,
+                &format!("{name} is working again."),
+                "system",
+            );
+        }
+        let s = |k: &str| {
+            event
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        match kind {
+            "ready" => {
+                let ctx = event.get("context").and_then(Value::as_u64).unwrap_or(0);
+                let tools = event
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let opening = event
+                    .get("opening_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                self.board.update(name, |a| {
+                    a.status = "idle".into();
+                    a.detail = "waiting for messages".into();
+                    a.context_max = ctx;
+                    a.context_used = opening;
+                    a.last_heard = board::now();
+                });
+                self.board.activity(
+                    name,
+                    "step",
+                    &format!("ready: {tools} tools, opening about {opening} tokens"),
+                );
+                self.flush(name);
+            }
+            "notice" => {
+                let m = s("message");
+                if m.to_lowercase().contains("mcp")
+                    && (m.contains("couldn't") || m.contains("can't") || m.contains("not "))
+                {
+                    self.board.activity(name, "error", &m);
+                }
+            }
+            "turn_start" => {
+                {
+                    let mut g = self.live.lock().unwrap();
+                    if let Some(l) = g.get_mut(name) {
+                        l.thinking = 0;
+                        l.reply.clear();
+                        l.posted = false;
+                    }
+                }
+                self.board.update(name, |a| {
+                    a.status = "working".into();
+                    a.detail = "reading".into();
+                    a.last_heard = board::now();
+                });
+            }
+            "thinking" => {
+                let n = {
+                    let mut g = self.live.lock().unwrap();
+                    let Some(l) = g.get_mut(name) else { return };
+                    let before = l.thinking / 1500;
+                    l.thinking += s("delta").len();
+                    (l.thinking / 1500 != before).then_some(l.thinking)
+                };
+                if let Some(n) = n {
+                    self.board.update(name, |a| {
+                        a.detail = format!("thinking ({n} characters)");
+                        a.last_heard = board::now();
+                    });
+                }
+            }
+            "text" => {
+                let mut g = self.live.lock().unwrap();
+                if let Some(l) = g.get_mut(name) {
+                    l.reply.push_str(&s("delta"));
+                }
+            }
+            "tool_call" => {
+                let tool = s("name");
+                if tool.ends_with("board_post")
+                    && let Some(l) = self.live.lock().unwrap().get_mut(name)
+                {
+                    l.posted = true;
+                }
+                let short = tool.trim_start_matches("mcp__board__").to_string();
+                self.board.update(name, |a| {
+                    a.detail = short.clone();
+                    a.last_heard = board::now();
+                });
+                if !tool.starts_with("mcp__board__") {
+                    let args = event.get("args").map(|v| v.to_string()).unwrap_or_default();
+                    self.board.activity(
+                        name,
+                        "tool",
+                        &format!("{tool} {}", args.chars().take(240).collect::<String>()),
+                    );
+                }
+            }
+            "tool_result" if event.get("ok") == Some(&Value::Bool(false)) => {
+                let out: String = s("output").chars().take(240).collect();
+                self.board
+                    .activity(name, "error", &format!("{} failed: {out}", s("name")));
+            }
+            "step" => {
+                let u = event.get("usage").cloned().unwrap_or_default();
+                let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+                let f = |k: &str| u.get(k).and_then(Value::as_f64);
+                let used = n("prompt_tokens") + n("completion_tokens");
+                self.board.update(name, |a| {
+                    a.context_used = used;
+                    a.last_heard = board::now();
+                });
+                let mut line = format!(
+                    "step {}: read {} ({} cached), wrote {}",
+                    event.get("n").and_then(Value::as_u64).unwrap_or(0),
+                    n("prompt_tokens"),
+                    n("cached_tokens"),
+                    n("completion_tokens")
+                );
+                if let Some(r) = f("read_tps") {
+                    line.push_str(&format!(", {r:.0} read/s"));
+                }
+                if let Some(w) = f("write_tps") {
+                    line.push_str(&format!(", {w:.0} written/s"));
+                }
+                self.board.activity(name, "step", &line);
+                if let Some(l) = self.live.lock().unwrap().get_mut(name)
+                    && !l.reply.is_empty()
+                    && !l.reply.ends_with('\n')
+                {
+                    l.reply.push_str("\n\n");
+                }
+            }
+            "question" => {
+                let options: Vec<String> = event
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|o| {
+                        o.iter()
+                            .map(|x| {
+                                x.as_str().map(String::from).unwrap_or_else(|| {
+                                    x.get("label")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string()
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let to = if name == self.coordinator {
+                    "person".to_string()
+                } else {
+                    self.coordinator.clone()
+                };
+                let q = Question {
+                    id: s("id"),
+                    text: s("question"),
+                    options: options.clone(),
+                    to: to.clone(),
+                };
+                self.board.update(name, |a| {
+                    a.question = Some(q.clone());
+                    a.detail = format!("waiting for an answer from {to}");
+                });
+                let mut text = q.text.clone();
+                if !options.is_empty() {
+                    text.push_str(&format!("\n\nOptions: {}", options.join(" | ")));
+                }
+                text.push_str("\n\n(Your next message to me is taken as the answer.)");
+                self.board.post(name, &to, &text, "question");
+            }
+            "error" => {
+                let m = s("message");
+                self.board.activity(name, "error", &m);
+                let unreachable = [
+                    "connect",
+                    "refused",
+                    "unreachable",
+                    "timed out",
+                    "503",
+                    "502",
+                    "server",
+                ]
+                .iter()
+                .any(|w| m.to_lowercase().contains(w));
+                if unreachable {
+                    self.board.update(name, |a| {
+                        a.status = "error".into();
+                        a.detail = m.chars().take(160).collect();
+                    });
+                    self.note(
+                        name,
+                        "error",
+                        &format!(
+                            "{name} can't reach its model server ({}). Don't wait for it.",
+                            m.chars().take(200).collect::<String>()
+                        ),
+                    );
+                }
+            }
+            "turn_end" => self.turn_ended(name, &event),
+            _ => {}
+        }
+    }
+
+    fn turn_ended(self: &Arc<Self>, name: &str, event: &Value) {
+        let (reply, owed) = {
+            let mut g = self.live.lock().unwrap();
+            let Some(l) = g.get_mut(name) else { return };
+            l.busy = false;
+            let reply = std::mem::take(&mut l.reply).trim().to_string();
+            // A worker owes whoever gave it work a report, and every agent owes the person an answer.
+            let owed: Vec<String> = if l.posted || reply.is_empty() {
+                Vec::new()
+            } else {
+                l.woken_by
+                    .iter()
+                    .filter(|w| {
+                        *w == "person" || (l.spec.role == "worker" && **w == self.coordinator)
+                    })
+                    .cloned()
+                    .collect()
+            };
+            (reply, owed)
+        };
+        if !reply.is_empty() {
+            self.board.activity(name, "reply", &reply);
+        }
+        for who in owed {
+            let text: String = reply.chars().take(8000).collect();
+            self.board.post(
+                name,
+                &who,
+                &format!("{text}\n\n(posted for {name}, which ended its turn without posting)"),
+                "message",
+            );
+        }
+        let reason = event
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("done")
+            .to_string();
+        let was_error = {
+            let a = self.board.agent(name);
+            a.is_some_and(|a| a.status == "error")
+        };
+        self.board.update(name, |a| {
+            if !(was_error && reason == "error") {
+                a.status = "idle".into();
+            }
+            a.detail = format!(
+                "turn {} ended: {reason}",
+                event.get("turn").and_then(Value::as_u64).unwrap_or(0)
+            );
+            a.question = None;
+            a.last_heard = board::now();
+        });
+        self.flush(name);
+    }
+
+    /// A message posted on the board reaches the agents it's for: as the answer to a question one of them is waiting
+    /// on, at once as a request when the agent is idle, or after its turn when it's busy.
+    fn deliver(self: &Arc<Self>, m: Message) {
+        let names: Vec<String> = self.live.lock().unwrap().keys().cloned().collect();
+        let to: Vec<String> = match m.to.as_str() {
+            "person" => Vec::new(),
+            "all" => names.into_iter().filter(|n| *n != m.from).collect(),
+            other => vec![other.to_string()],
+        };
+        for name in to {
+            let waiting = self
+                .board
+                .agent(&name)
+                .and_then(|a| a.question)
+                .filter(|q| q.to == m.from);
+            if let Some(q) = waiting {
+                let sent = self.live.lock().unwrap().get(&name).and_then(|l| {
+                    l.agent
+                        .as_ref()
+                        .map(|a| a.send(&json!({"type": "answer", "id": q.id, "text": m.text})))
+                });
+                if matches!(sent, Some(Ok(()))) {
+                    self.board.update(&name, |a| {
+                        a.question = None;
+                        a.detail = "answered; working".into();
+                    });
+                    continue;
+                }
+            }
+            match self.live.lock().unwrap().get_mut(&name) {
+                Some(l) => l.queue.push(m.clone()),
+                None => self
+                    .early
+                    .lock()
+                    .unwrap()
+                    .entry(name.clone())
+                    .or_default()
+                    .push(m.clone()),
+            }
+            self.flush(&name);
+        }
+    }
+
+    /// Send an idle agent the messages waiting for it, as one request.
+    fn flush(&self, name: &str) {
+        let mut g = self.live.lock().unwrap();
+        let Some(l) = g.get_mut(name) else { return };
+        if l.busy || l.queue.is_empty() || l.agent.is_none() {
+            return;
+        }
+        if self
+            .board
+            .agent(name)
+            .is_some_and(|a| a.status == "starting")
+        {
+            return;
+        }
+        let msgs = std::mem::take(&mut l.queue);
+        let mut text = String::from("New on the board for you:\n\n");
+        for m in &msgs {
+            let who = if m.kind == "system" {
+                "the board (a note on the team's health)".to_string()
+            } else {
+                m.from.clone()
+            };
+            text.push_str(&format!(
+                "[#{}] from {who}{}:\n{}\n\n",
+                m.id,
+                if m.to == "all" { " (to everyone)" } else { "" },
+                m.text
+            ));
+        }
+        text.push_str(&format!(
+            "(You are {name}. Answer on the board with board_post.)"
+        ));
+        l.woken_by = msgs
+            .iter()
+            .map(|m| m.from.clone())
+            .filter(|f| f != "board")
+            .collect();
+        l.busy = true;
+        let sent = l
+            .agent
+            .as_ref()
+            .map(|a| a.send(&json!({"type": "request", "text": text})));
+        if !matches!(sent, Some(Ok(()))) {
+            l.busy = false;
+        }
+    }
+
+    fn check_health(self: &Arc<Self>) {
+        let stalled: Vec<(String, u64)> = {
+            let g = self.live.lock().unwrap();
+            g.iter()
+                .filter(|(_, l)| {
+                    l.busy
+                        && l.agent.is_some()
+                        && l.last_event.elapsed() > self.stall
+                        && l.noted.as_deref() != Some("stalled")
+                })
+                .map(|(n, l)| (n.clone(), l.last_event.elapsed().as_secs() / 60))
+                .collect()
+        };
+        for (name, minutes) in stalled {
+            self.board.update(&name, |a| {
+                a.status = "stalled".into();
+                a.detail = format!("nothing from it for {minutes} min mid-turn");
+            });
+            self.note(&name, "stalled", &format!("{name} has stalled: nothing from it for {minutes} minutes in the middle of a turn. Don't wait for it; its part may need doing another way."));
+        }
+    }
+
+    /// Something from the app for one agent's Betty: a request goes through the board (so the team sees it); a
+    /// cancel, approval or answer goes straight to it.
+    pub fn send_to(&self, name: &str, message: &Value) -> Result<(), String> {
+        if message.get("type").and_then(Value::as_str) == Some("request") {
+            let text = message.get("text").and_then(Value::as_str).unwrap_or("");
+            self.board.post("person", name, text, "message");
+            return Ok(());
+        }
+        let g = self.live.lock().unwrap();
+        let l = g
+            .get(name)
+            .ok_or_else(|| format!("No agent called {name}."))?;
+        l.agent
+            .as_ref()
+            .ok_or_else(|| format!("{name} isn't running."))?
+            .send(message)
+    }
+
+    /// The person's message to an agent (or to all).
+    pub fn post(&self, to: &str, text: &str) -> Message {
+        self.board.post("person", to, text, "message")
+    }
+
+    /// Stop every agent and the board.
+    pub async fn stop(&self) {
+        self.stopping
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let names: Vec<String> = self.live.lock().unwrap().keys().cloned().collect();
+        for n in &names {
+            self.board.update(n, |a| {
+                a.status = "stopped".into();
+                a.detail = String::new();
+            });
+        }
+        let agents: Vec<Agent> = self
+            .live
+            .lock()
+            .unwrap()
+            .values_mut()
+            .filter_map(|l| l.agent.take())
+            .collect();
+        for a in &agents {
+            a.stop().await;
+        }
+        drop(agents);
+        if let Some(stop) = self.stop_server.lock().unwrap().take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+fn expand_home(p: &str) -> String {
+    match (p.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(h)) => h.join(rest).display().to_string(),
+        _ => p.to_string(),
+    }
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    o.mode(0o600);
+    let mut f = o.open(path).map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
