@@ -4,6 +4,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { BettyEvent, BoardSnapshot, Profile, Summary, SwarmConfig, SwarmEvent } from '../api'
 
 export interface LinkStatus {
+  /** Goes up: the higher one is the newer one. */
+  n: number
   paired: boolean
   status: 'connected' | 'connecting' | 'offline' | 'unpaired'
   why: string

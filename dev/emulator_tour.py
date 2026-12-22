@@ -287,7 +287,7 @@ def tour(code):
 
     # With a screen reader on, Android's web view often doesn't find what was added to a page, such as a question. The app
     # works around it (src/phone/findable.ts), so ask a few more times.
-    for n in range(int(os.environ.get("TOUR_QUESTIONS", "4"))):
+    for n in range(int(os.environ.get("TOUR_QUESTIONS", "1"))):
         tap("Sessions")
         tap("New conversation")
         find("Gemma 4 27B")

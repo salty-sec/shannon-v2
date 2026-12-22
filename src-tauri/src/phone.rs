@@ -130,10 +130,15 @@ impl Phone {
         }
     }
 
+    /// How things stand. `n` goes up, so that the interface can tell an older answer from a newer event: a command can
+    /// say "connecting" just after the event that says "connected".
     fn state(&self) -> Value {
+        // Taken before looking, so what is seen is never older than its number says.
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
         let home = self.home.lock().unwrap().clone();
         let (status, why) = self.status.lock().unwrap().clone();
         json!({
+            "n": n,
             "paired": home.is_some(),
             "status": status,
             "why": why,
