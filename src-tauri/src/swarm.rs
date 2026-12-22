@@ -71,6 +71,7 @@ board and gives you tasks there.
   assign it to yourself, so the shared task list shows the whole job.
 - The others can't see your folder, and you can't see theirs. Work moves between computers only as board files:
   board_put_file with a `path` sends a file from your folder, and board_get_file with `save_as` saves one into it.
+  Any kind of file goes as it is: code, pictures, sound.
   Neither goes through your context, so never copy a file by reading it and writing it out again.
 - After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
   when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board

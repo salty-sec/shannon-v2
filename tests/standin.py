@@ -6,8 +6,9 @@
 
 It answers chat completions the way the self-test needs. Asked anything in a conversation, it says who it was told it is
 working with. Woken as the coordinator of a swarm, it tells the person, on the board, what it read; when the message
-says "for NAME: ...", it gives NAME that task. Woken with a task as a worker, it marks it done. POSTed a recording, it
-says how long it is and whether there was sound in it.
+says "for NAME: ...", it gives NAME that task, and when it says "fetch FILE", it saves that board file in its folder.
+Woken with a task as a worker, it marks it done, first putting FILE on the board if the task is "hand over FILE". POSTed
+a recording, it says how long it is and whether there was sound in it.
 """
 import array
 import json
@@ -29,16 +30,25 @@ def think(body):
     text = lambda m: m["content"] if isinstance(m["content"], str) else "".join(p.get("text", "") for p in m["content"] or [])
     system = "\n".join(text(m) for m in messages if m["role"] in ("system", "developer"))
     last = messages[-1]
-    if last["role"] == "tool":
-        return f"({text(last)[:200]})", None, None
-    asked = text(last)
     tools = [t["function"]["name"] for t in body.get("tools") or []]
     tool = lambda name: next((t for t in tools if t.endswith(name)), None)
+    task = lambda asked: re.search(r"\nTask (\d+):", asked)
+    done = lambda asked, note: ("", tool("board_task"), {"id": int(task(asked)[1]), "status": "done", "note": note})
+    if last["role"] == "tool":
+        if text(last).startswith("Put "):
+            return done([text(m) for m in messages if m["role"] == "user"][-1], text(last))
+        return f"({text(last)[:200]})", None, None
+    asked = text(last)
     if "New on the board for you" in asked and tool("board_post"):
-        task = re.search(r"\nTask (\d+):", asked)
-        if task:
+        if task(asked):
+            file = re.search(r"\bhand over (\S+)", asked)
+            if file:
+                return "", tool("board_put_file"), {"path": file[1], "name": file[1]}
             time.sleep(2)
-            return "", tool("board_task"), {"id": int(task[1]), "status": "done", "note": "Made it, and checked it."}
+            return done(asked, "Made it, and checked it.")
+        file = re.search(r"\bfetch (\S+)", asked)
+        if file:
+            return "", tool("board_get_file"), {"name": file[1], "save_as": file[1]}
         give = re.search(r"\bfor ([^:\n]+): (.+)", asked)
         if give:
             return "", tool("board_assign"), {"to": give[1], "title": give[2]}

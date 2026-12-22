@@ -2,9 +2,10 @@
 //! files they hand each other. The agents use it as MCP tools (an HTTP endpoint on 127.0.0.1, one secret address per
 //! agent); the app sees every change as an event, and the swarm runner (swarm.rs) delivers messages to the agents.
 
-use crate::files::Folder;
+use crate::files::{Folder, size};
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
@@ -20,7 +21,9 @@ use std::{
 use tokio::sync::mpsc;
 
 const MAX_TEXT: usize = 60_000;
-const MAX_FILE: usize = 400_000;
+/// The biggest file the board takes, and the most it holds at once (it keeps them in memory).
+const MAX_FILE: usize = 32_000_000;
+const MAX_FILES: usize = 512_000_000;
 
 /// A file longer than this, in bytes, is shown with a word on saving it instead: it is a good part of a small context.
 const LONG_FILE: usize = 6_000;
@@ -153,7 +156,38 @@ struct Activity {
 struct FileEntry {
     by: String,
     ts: f64,
-    content: String,
+    content: Bytes,
+}
+
+impl FileEntry {
+    /// What the app shows of it before it is opened.
+    fn about(&self, name: &str) -> Value {
+        json!({"name": name, "by": self.by, "ts": self.ts, "size": self.content.len(), "text": as_text(&self.content).is_some()})
+    }
+}
+
+/// A file as text, when it is text. Anything else (sound, pictures, archives) moves the same way but isn't shown.
+pub fn as_text(content: &[u8]) -> Option<&str> {
+    std::str::from_utf8(content)
+        .ok()
+        .filter(|t| !t.contains('\0'))
+}
+
+/// The first `max` bytes of a text, or a little less so as not to cut a character in two.
+pub fn beginning(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// How big a file is, in the words that help whoever may read it.
+fn measure(content: &[u8]) -> String {
+    match as_text(content) {
+        Some(t) => format!("{} characters", t.chars().count()),
+        None => format!("{}, not text", size(content.len())),
+    }
 }
 
 #[derive(Default)]
@@ -447,12 +481,12 @@ impl Board {
             "agents": g.agents.values().collect::<Vec<_>>(),
             "messages": g.messages,
             "tasks": g.tasks,
-            "files": g.files.iter().map(|(n, f)| json!({"name": n, "by": f.by, "ts": f.ts, "size": f.content.len()})).collect::<Vec<_>>(),
+            "files": g.files.iter().map(|(n, f)| f.about(n)).collect::<Vec<_>>(),
             "activity": g.activity.iter().map(|(a, feed)| (a.clone(), feed.iter().collect::<Vec<_>>())).collect::<BTreeMap<_, _>>(),
         })
     }
 
-    pub fn file(&self, name: &str) -> Option<String> {
+    pub fn file(&self, name: &str) -> Option<Bytes> {
         self.inner
             .lock()
             .unwrap()
@@ -522,14 +556,48 @@ impl Board {
             "" => path.rsplit('/').next().unwrap_or(&path),
             n => n,
         };
-        match self.call(
-            agent,
-            "board_put_file",
-            &json!({"name": name, "content": content}),
-        ) {
-            (said, false) => Ok(said),
-            (why, true) => Err(why),
+        self.put(agent, name, content.into())
+    }
+
+    /// Put a file on the board, in place of one of the same name.
+    fn put(&self, agent: &str, name: &str, content: Bytes) -> Result<String, String> {
+        if name.is_empty()
+            || name.len() > 200
+            || name.starts_with('/')
+            || name.split('/').any(|p| p == "..")
+        {
+            return Err("Give a plain relative file name, such as \"parser.py\".".into());
         }
+        if content.len() > MAX_FILE {
+            return Err(format!(
+                "The file is too big for the board ({}; at most {}).",
+                size(content.len()),
+                size(MAX_FILE)
+            ));
+        }
+        let said = format!("Put {name} on the board ({}).", measure(&content));
+        let entry = FileEntry {
+            by: agent.into(),
+            ts: now(),
+            content,
+        };
+        let about = entry.about(name);
+        {
+            let mut g = self.inner.lock().unwrap();
+            let others = g.files.iter().filter(|(n, _)| *n != name);
+            let held: usize = others.map(|(_, f)| f.content.len()).sum();
+            if held + entry.content.len() > MAX_FILES {
+                return Err(format!(
+                    "The board is full: its files come to {} of {}. Put smaller files, or replace ones that are done \
+                     with (same name).",
+                    size(held),
+                    size(MAX_FILES)
+                ));
+            }
+            g.files.insert(name.into(), entry);
+        }
+        self.emit(json!({"type": "file", "file": about}));
+        Ok(said)
     }
 
     async fn save_to(&self, agent: &str, name: &str, save_as: &str) -> Result<String, String> {
@@ -539,12 +607,22 @@ impl Board {
         };
         let (path, replaced) = self.folder(agent)?.write(save_as, &content).await?;
         Ok(format!(
-            "Saved {name} in your folder as {path}, whole ({} characters, {} lines){}. It isn't shown here: read the \
-             parts you need from the file.",
-            content.chars().count(),
-            content.lines().count(),
+            "Saved {name} in your folder as {path}, whole ({}){}.{}",
+            match as_text(&content) {
+                Some(t) => format!(
+                    "{} characters, {} lines",
+                    t.chars().count(),
+                    t.lines().count()
+                ),
+                None => size(content.len()),
+            },
             if replaced {
                 ", in place of the file that was there"
+            } else {
+                ""
+            },
+            if as_text(&content).is_some() {
+                " It isn't shown here: read the parts you need from the file."
             } else {
                 ""
             }
@@ -785,59 +863,42 @@ impl Board {
                 (out.join("\n"), false)
             }
             "board_put_file" => {
-                let (fname, content) = (s("name").trim().to_string(), s("content"));
+                let content = s("content");
                 if content.is_empty() {
                     return (
                         "Give the file's `path` in your folder, or its `content` if it isn't in a file.".into(),
                         true,
                     );
                 }
-                if fname.is_empty()
-                    || fname.len() > 200
-                    || fname.starts_with('/')
-                    || fname.split('/').any(|p| p == "..")
-                {
-                    return (
-                        "Give a plain relative file name, such as \"parser.py\".".into(),
-                        true,
-                    );
+                match self.put(agent, s("name").trim(), content.into()) {
+                    Ok(said) => (said, false),
+                    Err(why) => (why, true),
                 }
-                if content.len() > MAX_FILE {
-                    return (
-                        format!(
-                            "The file is too big for the board ({} characters; at most {MAX_FILE}).",
-                            content.len()
-                        ),
-                        true,
-                    );
-                }
-                let size = content.len();
-                let ts = now();
-                self.inner.lock().unwrap().files.insert(
-                    fname.clone(),
-                    FileEntry {
-                        by: agent.into(),
-                        ts,
-                        content,
-                    },
-                );
-                self.emit(json!({"type": "file", "file": {"name": fname, "by": agent, "ts": ts, "size": size}}));
-                (
-                    format!("Put {fname} on the board ({size} characters)."),
-                    false,
-                )
             }
             "board_get_file" => match self.file(&s("name")) {
-                Some(c) if c.len() > LONG_FILE => (
-                    format!(
-                        "[{} is {} characters long. To have it whole in your folder without reading it all here, call \
-                         board_get_file with save_as.]\n\n{c}",
-                        s("name"),
-                        c.chars().count()
-                    ),
-                    false,
-                ),
-                Some(c) => (c, false),
+                Some(c) => {
+                    let (name, save) = (s("name"), "call board_get_file with save_as");
+                    let said = match as_text(&c) {
+                        None => format!(
+                            "{name} is {} and isn't text, so it can't be shown here. To have it in your folder, as it \
+                             is, {save}.",
+                            size(c.len())
+                        ),
+                        Some(t) if t.len() > MAX_TEXT => format!(
+                            "[{name} is {} characters long; this is only its beginning. To have it whole in your \
+                             folder, {save}.]\n\n{}",
+                            t.chars().count(),
+                            beginning(t, MAX_TEXT)
+                        ),
+                        Some(t) if t.len() > LONG_FILE => format!(
+                            "[{name} is {} characters long. To have it whole in your folder without reading it all \
+                             here, {save}.]\n\n{t}",
+                            t.chars().count()
+                        ),
+                        Some(t) => t.to_string(),
+                    };
+                    (said, false)
+                }
                 None => {
                     let names: Vec<String> =
                         self.inner.lock().unwrap().files.keys().cloned().collect();
@@ -864,11 +925,7 @@ impl Board {
                     g.files
                         .iter()
                         .map(|(n, f)| {
-                            format!(
-                                "- {n} ({} characters, from {})",
-                                f.content.len(),
-                                g.called(&f.by)
-                            )
+                            format!("- {n} ({}, from {})", measure(&f.content), g.called(&f.by))
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -906,9 +963,9 @@ fn tools(person: &str) -> Value {
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
         {"name": "board_watch", "description": "See what one agent has been doing lately: its status, how full its context is, and its recent tool calls, replies and errors. Use it to check on an agent before waiting for it.",
          "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "limit": {"type": "integer", "description": "How many recent entries (default 15)."}}, "required": ["agent"]}, "annotations": ro},
-        {"name": "board_put_file", "description": "Put a text file on the board for the other agents (it replaces a file of the same name). Give the `path` of a file in your folder and it is sent as it is: don't write it out again. Then tell whoever needs it.",
+        {"name": "board_put_file", "description": "Put a file on the board for the other agents (it replaces a file of the same name). Any kind of file goes, up to 32 MB: code, pictures, sound, archives. Give the `path` of a file in your folder and it is sent as it is, byte for byte: don't write it out again or turn it into text. Then tell whoever needs it.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The file in your folder, such as \"src/parser.py\"."}, "name": {"type": "string", "description": "What to call it on the board, if not its own file name."}, "content": {"type": "string", "description": "Instead of `path`, for short text that isn't in a file (then give a name)."}}}},
-        {"name": "board_get_file", "description": "Get a file from the board. With `save_as` it goes straight into your folder, whole, however long it is, and isn't shown to you: use that for anything you will run or build on. Without it, the file's text is shown.",
+        {"name": "board_get_file", "description": "Get a file from the board. With `save_as` it goes straight into your folder, whole, however long it is, and isn't shown to you: use that for anything you will run or build on, and for files that aren't text. Without it, the file's text is shown.",
          "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "The file's name on the board."}, "save_as": {"type": "string", "description": "Where to save it in your folder, such as \"src/parser.py\"."}}, "required": ["name"]}},
         {"name": "board_files", "description": "List the files on the board, with who put each one there.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
@@ -1112,6 +1169,30 @@ mod tests {
         // Shown, a long file comes with a word on saving it.
         let (said, _) = call("lead", "board_get_file", json!({"name": "art.js"})).await;
         assert!(said.contains("save_as") && said.ends_with(&code));
+        // A file that isn't text goes the same way, every byte of it, and is never put in front of a model.
+        let mut song = b"RIFF\x24\x75\x0d\x00WAVEfmt ".to_vec();
+        song.extend((0..882_000u32).map(|i| (i * 31 + i / 300) as u8));
+        std::fs::create_dir(base.join("one/high")).unwrap();
+        std::fs::write(base.join("one/high/song.wav"), &song).unwrap();
+        let put = json!({"path": "high/song.wav", "name": "high/song.wav"});
+        let (said, bad) = call("one", "board_put_file", put).await;
+        assert!(!bad && said.contains("882 KB"), "{said}");
+        let (said, bad) = call("lead", "board_get_file", json!({"name": "high/song.wav"})).await;
+        assert!(
+            !bad && said.len() < 300 && said.contains("save_as"),
+            "{said}"
+        );
+        let get = json!({"name": "high/song.wav", "save_as": "high/song.wav"});
+        let (said, bad) = call("lead", "board_get_file", get).await;
+        assert!(!bad && said.contains("882 KB"), "{said}");
+        assert!(std::fs::read(base.join("lead/high/song.wav")).unwrap() == song);
+        let (said, _) = call("lead", "board_files", json!({})).await;
+        assert!(said.contains("- high/song.wav (882 KB, not text"), "{said}");
+        // Nor is all of a text that would fill a context.
+        std::fs::write(base.join("one/log.txt"), "é".repeat(MAX_TEXT)).unwrap();
+        call("one", "board_put_file", json!({"path": "log.txt"})).await;
+        let (said, _) = call("lead", "board_get_file", json!({"name": "log.txt"})).await;
+        assert!(said.len() < MAX_TEXT + 300 && said.contains("only its beginning"));
         // Mistakes say what to do.
         let (said, bad) = call("one", "board_put_file", json!({"name": "x.js"})).await;
         assert!(bad && said.contains("`path`"), "{said}");

@@ -57,7 +57,10 @@ Each agent has these tools for the board, on top of all of Betty's own:
 | `board_read` | Read the messages sent to it, to everyone, and by it. |
 | `board_agents` | Who is on the board: role, computer, model, status, how full each one's context is, and when it was last heard from. |
 | `board_watch` | What one agent has been doing lately: its tool calls, replies and errors. |
-| `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. A file goes from folder to board to folder as it is (`path`, `save_as`), so no model has to write it out again or make room for it in its context. |
+| `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. Any kind of file goes, up to 32 MB: code, pictures, sound, archives. It moves from folder to board to folder as it is, byte for byte (`path`, `save_as`), so no model has to write it out again or make room for it in its context. |
+
+A file on the board opens with a click: text and pages as before, pictures and sound in a small player. **Save…** puts a
+copy wherever you choose on your own computer.
 
 ## When an agent goes down
 
@@ -86,4 +89,4 @@ taken as the answer.
 - **Tasks.** The team's shared list: what is under way, waiting, blocked and done, who has each task and for how long.
 - **Message board.** Every message, with tasks given out, questions and the board's health notes marked. You can write
   to any agent, or to everyone.
-- **Files.** What the agents have handed each other; click one to read it.
+- **Files.** What the agents have handed each other; click one to read, look at or play it, or to save a copy.

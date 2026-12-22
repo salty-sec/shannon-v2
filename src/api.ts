@@ -100,7 +100,10 @@ export interface BoardFile {
   name: string
   by: string
   ts: number
+  /** In bytes. */
   size: number
+  /** Whether it can be shown as text. */
+  text: boolean
 }
 
 export interface Activity {
@@ -152,6 +155,8 @@ export const api = {
   /** Call an agent (its `name`), or the person ("person"), something else from now on. */
   swarmRename: (id: string, called: string) => invoke<void>('swarm_rename', { id, called }),
   swarmFile: (name: string) => invoke<string>('swarm_file', { name }),
+  /** Asks where to save it; answers with the place, or null. */
+  swarmFileSave: (name: string) => invoke<string | null>('swarm_file_save', { name }),
   voiceListen: (config: VoiceConfig) => invoke<void>('voice_listen', { config }),
   voiceFinish: (config: VoiceConfig) => invoke<string>('voice_finish', { config }),
   voiceForget: () => invoke<void>('voice_forget'),

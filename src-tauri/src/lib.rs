@@ -300,9 +300,54 @@ async fn swarm_file(state: State<'_, AppState>, name: String) -> Result<String, 
         .await
         .clone()
         .ok_or("No swarm is running.")?;
-    s.board
+    let content = s
+        .board
         .file(&name)
-        .ok_or_else(|| format!("No file called {name}."))
+        .ok_or_else(|| format!("No file called {name}."))?;
+    let text = board::as_text(&content).ok_or("This isn't a text file.")?;
+    // More than anyone reads in a window, and enough to make it slow.
+    Ok(board::beginning(text, FILE_SHOWN).to_string())
+}
+
+/// The most of a board file's text the window shows (`FILE_SHOWN` in Swarm.tsx says so to the person).
+const FILE_SHOWN: usize = 1_000_000;
+
+/// Save a board file where the person chooses. Returns where that is, or nothing when they choose nowhere. The window
+/// only names the file: the choosing happens here, so a page can't have anything written behind the person's back.
+#[tauri::command]
+async fn swarm_file_save(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let s = state
+        .swarm
+        .lock()
+        .await
+        .clone()
+        .ok_or("No swarm is running.")?;
+    let content = s
+        .board
+        .file(&name)
+        .ok_or_else(|| format!("No file called {name}."))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(name.rsplit('/').next().unwrap_or(&name))
+        .save_file(move |to| {
+            let _ = tx.send(to);
+        });
+    let Some(to) = rx.await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let to = to.into_path().map_err(|e| e.to_string())?;
+    tokio::fs::write(&to, &content)
+        .await
+        .map_err(|e| format!("Couldn't save it: {e}."))?;
+    Ok(Some(to.display().to_string()))
 }
 
 /// Start recording what the person says. The speech server, if it isn't running, is started meanwhile.
@@ -554,6 +599,7 @@ pub fn run() {
             voice_forget,
             voice_check,
             swarm_file,
+            swarm_file_save,
             preview_address,
             glass,
             desktop_dark,

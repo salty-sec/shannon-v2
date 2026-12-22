@@ -101,7 +101,7 @@ pub async fn run_bytes(
     run_for(
         host,
         script,
-        input,
+        input.map(str::as_bytes),
         std::time::Duration::from_secs(90),
         false,
     )
@@ -117,7 +117,7 @@ pub async fn run_quiet(host: Option<&str>, script: &str) -> Result<Vec<u8>, Stri
 pub async fn run_for(
     host: Option<&str>,
     script: &str,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     limit: std::time::Duration,
     quiet: bool,
 ) -> Result<Vec<u8>, String> {
@@ -148,13 +148,19 @@ pub async fn run_for(
             if host.is_some() { "ssh" } else { "sh" }
         )
     })?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin
-            .write_all(text.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let out = tokio::time::timeout(limit, child.wait_with_output())
+    let stdin = child.stdin.take();
+    let whole = async {
+        // Writing and reading go on together: a program that answers before it has read everything would otherwise
+        // wait for us while we wait for it. One that stops reading says why itself.
+        let send = async {
+            if let (Some(bytes), Some(mut stdin)) = (input, stdin) {
+                let _ = stdin.write_all(bytes).await;
+                let _ = stdin.shutdown().await;
+            }
+        };
+        tokio::join!(send, child.wait_with_output()).1
+    };
+    let out = tokio::time::timeout(limit, whole)
         .await
         .map_err(|_| format!("it took more than {} seconds", limit.as_secs()))?
         .map_err(|e| e.to_string())?;

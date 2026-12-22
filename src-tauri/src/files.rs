@@ -48,13 +48,14 @@ impl Folder {
         Ok(parts)
     }
 
-    async fn sh(&self, script: &str, input: Option<&str>) -> Result<Vec<u8>, String> {
-        let limit = Duration::from_secs(60);
+    async fn sh(&self, script: &str, input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        // Long enough for the biggest file over a slow connection.
+        let limit = Duration::from_secs(240);
         agent::run_for(self.host.as_deref(), script, input, limit, true).await
     }
 
-    /// A file's text, and its path inside the folder.
-    pub async fn read(&self, path: &str, max: usize) -> Result<(String, String), String> {
+    /// What a file holds, whatever kind it is, and its path inside the folder.
+    pub async fn read(&self, path: &str, max: usize) -> Result<(Vec<u8>, String), String> {
         let path = self.inside(path)?.join("/");
         // Links are followed first, so one that leads out of the folder is refused.
         let script = format!(
@@ -70,20 +71,16 @@ impl Folder {
             .map_err(|e| format!("Couldn't read {path} in your folder: {e}."))?;
         if bytes.len() > max {
             return Err(format!(
-                "{path} is too big for the board (at most {max} bytes)."
+                "{path} is too big for the board (at most {}).",
+                size(max)
             ));
         }
-        match String::from_utf8(bytes) {
-            Ok(text) => Ok((text, path)),
-            Err(_) => Err(format!(
-                "{path} isn't a text file, and the board holds only text."
-            )),
-        }
+        Ok((bytes, path))
     }
 
     /// Write a file into the folder, making the folders it needs. Returns its path inside the folder, and whether it
     /// replaced a file.
-    pub async fn write(&self, path: &str, text: &str) -> Result<(String, bool), String> {
+    pub async fn write(&self, path: &str, content: &[u8]) -> Result<(String, bool), String> {
         let mut parts = self.inside(path)?;
         let path = parts.join("/");
         let name = sh_quote(&parts.pop().unwrap_or_default());
@@ -102,10 +99,22 @@ impl Folder {
             dir = agent::remote_dir(&self.dir),
         );
         let said = self
-            .sh(&script, Some(text))
+            .sh(&script, Some(content))
             .await
             .map_err(|e| format!("Couldn't save {path} in your folder: {e}."))?;
         Ok((path, said.trim_ascii() == b"old"))
+    }
+}
+
+/// A file's size, as a person or a model reads it: "880 bytes", "861 KB", "12.4 MB".
+pub fn size(bytes: usize) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..1_000_000 => format!("{} KB", (bytes + 500) / 1_000),
+        _ => {
+            let mb = format!("{:.1}", bytes as f64 / 1_000_000.0);
+            format!("{} MB", mb.trim_end_matches(".0"))
+        }
     }
 }
 
@@ -124,16 +133,55 @@ mod tests {
     async fn a_file_goes_in_and_comes_out_whole() {
         let (base, f) = folder();
         let text = "const a = `it's $HOME`\n".repeat(3_000);
-        let (path, replaced) = f.write("./game/js/a b.js", &text).await.unwrap();
+        let text = text.as_bytes();
+        let (path, replaced) = f.write("./game/js/a b.js", text).await.unwrap();
         assert_eq!((path.as_str(), replaced), ("game/js/a b.js", false));
-        assert!(f.write("game/js/a b.js", &text).await.unwrap().1);
+        assert!(f.write("game/js/a b.js", text).await.unwrap().1);
         // A path written out in full is the same file.
         let full = format!("{}/game/js/a b.js", f.dir);
         assert_eq!(
             f.read(&full, 400_000).await.unwrap(),
-            (text, "game/js/a b.js".to_string())
+            (text.to_vec(), "game/js/a b.js".to_string())
         );
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_text_keeps_every_byte() {
+        let (base, f) = folder();
+        // Every value a byte can have, line ends and zeros among them, and more than a pipe holds at once.
+        let sound: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+        f.write("high/song.wav", &sound).await.unwrap();
+        let (back, _) = f.read("high/song.wav", 4_000_000).await.unwrap();
+        assert!(back == sound, "{} bytes came back", back.len());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Over a real login: SHANNON_TEST_SSH=user@computer cargo test over_ssh -- --ignored
+    #[tokio::test]
+    #[ignore = "logs in to another computer"]
+    async fn over_ssh_every_byte_arrives() {
+        let host = std::env::var("SHANNON_TEST_SSH").unwrap();
+        let made = agent::run(Some(&host), "mktemp -d /tmp/shannon-files.XXXXXX", None);
+        let dir = made.await.unwrap().trim().to_string();
+        let f = Folder {
+            host: Some(host.clone()),
+            dir: dir.clone(),
+        };
+        let sound: Vec<u8> = (0..5_000_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+        f.write("high/a song.wav", &sound).await.unwrap();
+        let (back, _) = f.read("high/a song.wav", 6_000_000).await.unwrap();
+        let tidy = format!("rm '{dir}/high/a song.wav' && rmdir '{dir}/high' '{dir}'");
+        agent::run(Some(&host), &tidy, None).await.unwrap();
+        assert!(back == sound, "{} bytes came back", back.len());
+    }
+
+    #[test]
+    fn sizes_are_readable() {
+        assert_eq!(size(12), "12 bytes");
+        assert_eq!(size(882_044), "882 KB");
+        assert_eq!(size(32_000_000), "32 MB");
+        assert_eq!(size(12_360_000), "12.4 MB");
     }
 
     #[tokio::test]
@@ -157,7 +205,7 @@ mod tests {
             "link.txt",
             "out/new.txt",
         ] {
-            assert!(f.write(path, "x").await.is_err(), "wrote {path:?}");
+            assert!(f.write(path, b"x").await.is_err(), "wrote {path:?}");
             assert!(f.read(path, 1_000).await.is_err(), "read {path:?}");
         }
         assert_eq!(
@@ -173,14 +221,12 @@ mod tests {
         let (base, f) = folder();
         let dir = std::path::Path::new(&f.dir);
         std::fs::write(dir.join("big.txt"), "x".repeat(50)).unwrap();
-        std::fs::write(dir.join("art.png"), [0xff, 0xd8, 0x00]).unwrap();
         std::fs::create_dir(dir.join("sub")).unwrap();
-        let why = |r: Result<(String, String), String>| r.unwrap_err();
+        let why = |r: Result<(Vec<u8>, String), String>| r.unwrap_err();
         assert!(why(f.read("big.txt", 20).await).contains("too big"));
-        assert!(why(f.read("art.png", 20).await).contains("isn't a text file"));
         assert!(why(f.read("missing.txt", 20).await).contains("no such file"));
         assert!(
-            f.write("sub", "x")
+            f.write("sub", b"x")
                 .await
                 .unwrap_err()
                 .contains("is a folder")
