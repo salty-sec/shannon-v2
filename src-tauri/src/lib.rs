@@ -9,6 +9,7 @@ pub mod glass;
 pub mod history;
 pub mod machines;
 pub mod preview;
+pub mod ssh;
 pub mod swarm;
 pub mod voice;
 
@@ -134,7 +135,7 @@ async fn start_session(
         forward_port: None,
     };
     let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
-    let agent = Agent::start(&launch, tx)?;
+    let agent = Agent::start(&launch, tx).await?;
     state.sessions.lock().await.insert(
         id.clone(),
         Session {

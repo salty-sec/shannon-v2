@@ -11,6 +11,7 @@ use crate::{
     agent::{self, Agent, Launch, Output},
     board::{self, AgentInfo, Board, Emit, Message, Question},
     files::Folder,
+    ssh,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -128,6 +129,8 @@ pub struct Swarm {
     coordinator: String,
     stall: Duration,
     stop_server: Mutex<Option<oneshot::Sender<()>>>,
+    /// The board's port, forwarded back to it from every other computer.
+    port: u16,
     /// Where each agent works: its computer (None: this one) and folder, for looking at its files.
     places: Mutex<HashMap<String, (Option<String>, String)>>,
     emit: Emit,
@@ -209,6 +212,7 @@ impl Swarm {
             coordinator: coordinator.clone(),
             stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
             stop_server: Mutex::new(Some(stop)),
+            port,
             places: Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
@@ -362,7 +366,7 @@ impl Swarm {
             forward_port: host.as_ref().map(|_| port),
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
-        let agent = Agent::start(&launch, tx)?;
+        let agent = Agent::start(&launch, tx).await?;
         self.live.lock().unwrap().insert(
             id.to_string(),
             Live {
@@ -1000,6 +1004,17 @@ impl Swarm {
         if let Some(stop) = self.stop_server.lock().unwrap().take() {
             let _ = stop.send(());
         }
+        // The connections outlive the team, so the way back to its board is taken down by hand.
+        let hosts: BTreeSet<String> = {
+            let places = self.places.lock().unwrap();
+            places.values().filter_map(|(h, _)| h.clone()).collect()
+        };
+        let port = self.port;
+        tauri::async_runtime::spawn(async move {
+            for h in hosts {
+                ssh::unforward(&h, port).await;
+            }
+        });
     }
 }
 

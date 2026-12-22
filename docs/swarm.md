@@ -37,8 +37,9 @@ lines added to its prompt (`betty ask --append-prompt`). Nothing in your own Bet
 
 The board listens only on `127.0.0.1`. An agent on another computer reaches it through a port forwarded back over its
 SSH connection, so nothing is opened to your network. Each agent's board address carries a secret of its own, so one
-agent can't speak as another. Shannon keeps one SSH connection per computer open while the swarm runs; if the
-computer asks for a password, your desktop's password prompt asks you for it once.
+agent can't speak as another. Shannon keeps one SSH connection per computer and uses it for everything it
+does there. If the computer asks for a password, your desktop's password prompt asks you for it once, however many
+agents start at the same moment. The connection stays open while Shannon does, and closes ten minutes after.
 
 Agents run with Betty's `--yes`: they don't stop to ask before changing files, but their commands still run inside
 Betty's sandbox, which lets them write only in their work folder and gives them no network.
