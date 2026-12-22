@@ -147,7 +147,7 @@ function Settle({ V }: { V: string }) {
     let n = 0
     const poke = () => {
       n++
-      for (const e of document.querySelectorAll('.phone, .talk, .talk > .block:last-child')) e.setAttribute('aria-label', n % 2 ? 'Shannon' : 'Shannon ')
+      for (const e of document.querySelectorAll('.phone, .talk, .talk > .block:last-child')) e.setAttribute('aria-label', n % 2 ? 'Shannon' : 'Shannon app')
     }
     const m = new MutationObserver(() => {
       clearTimeout(t)
