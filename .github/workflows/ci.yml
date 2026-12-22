@@ -141,6 +141,8 @@ jobs:
           printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/pixel9a.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd pixel9a -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics > emulator.log 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          # It goes on settling in for a while after it says it has started.
+          sleep 45
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
         timeout-minutes: 12
       - name: Tauri's system libraries

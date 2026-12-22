@@ -66,6 +66,10 @@ def find(words, seconds=30, kind=None):
     seen = []
     while time.time() < end:
         seen = nodes()
+        # A slow emulator's own programs sometimes ask for patience.
+        for n in seen:
+            if n[0] == "Wait" and any("isn't responding" in m[0] for m in seen):
+                shell(f"input tap {n[1]} {n[2]}")
         for whole in (True, False):
             for n in seen:
                 if (n[0] == words if whole else words in n[0]) and (kind is None or kind in n[3]):
@@ -102,7 +106,9 @@ def main():
     root = pathlib.Path(tempfile.mkdtemp(prefix="shannon-tour-"))
     work = root / "troc-fitness"
     work.mkdir()
-    env = {**os.environ, "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "state"), "SHANNON_BETTY": str(HERE / "stand-in-betty.py")}
+    env = {**os.environ, "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "state"), "SHANNON_BETTY": str(HERE / "stand-in-betty.py"),
+           # Slow enough that the swarm is still at work when the app is put away.
+           "STAND_IN_PACE": "5"}
     config = root / "config/shannon-v2"
     config.mkdir(parents=True)
     agents = [("lead", "coordinator", "gemma", "Gemma 4 27B", "workstation"), ("builder", "worker", "qwen", "Qwen 3 32B", "laptop"), ("tester", "worker", "qwen", "Qwen 3 32B", "mini-pc")]
@@ -125,11 +131,12 @@ def main():
 
 def tour(code):
     adb("install", "-r", APK)
+    shell("settings put global hide_error_dialogs 1")
     shell("cmd uimode night no")
     shell(f"am start -W -n {APP}/.MainActivity")
 
     # Pairing.
-    find("Pairing code", 60)
+    find("Pairing code", 90)
     picture("01-pair")
     write("Address", HOME)
     write("Pairing code", code)
@@ -144,7 +151,7 @@ def tour(code):
     hide_keyboard()
     picture("02-new")
     tap("Start in troc-fitness")
-    find("Allow for this session", 60)
+    find("Allow for this session", 90)
     picture("03-needs-you")
     shell("cmd uimode night yes")
     picture("04-needs-you-dark")
@@ -154,7 +161,7 @@ def tour(code):
     picture("05-sessions")
     tap("Add a rest timer between sets")
     tap("Allow", kind="Button")
-    find("Done", 60)
+    find("Done", 90)
     picture("06-done")
     tap("Review 2 files")
     find("set_logger.dart")
@@ -198,7 +205,7 @@ def tour(code):
     find("builder")
     picture("12-swarm-agents")
     shell("input keyevent HOME")
-    end = time.time() + 90
+    end = time.time() + 150
     while time.time() < end:
         told = shell("dumpsys notification --noredact")
         if "converter.zip is ready" in told and "lead (swarm)" in told:
