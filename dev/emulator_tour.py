@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 SHANNON, APK, PICTURES = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
 HERE = pathlib.Path(__file__).resolve().parent
@@ -41,51 +42,60 @@ def picture(name):
     print("picture:", name, time.strftime("%X"), flush=True)
 
 
-class ScreenReader:
-    """ScreenReader.java on the phone: connected all along, like the screen reader it stands in for."""
-
-    def __init__(self):
-        sdk = pathlib.Path(os.environ["ANDROID_HOME"])
-
-        def newest(folder):
-            return max((sdk / folder).glob("*"), key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)])
-
-        with tempfile.TemporaryDirectory() as out:
-            subprocess.run(["javac", "--release", "11", "-cp", newest("platforms") / "android.jar", "-d", out, HERE / "ScreenReader.java"], check=True)
-            subprocess.run([newest("build-tools") / "d8", "--min-api", "30", "--output", f"{out}/reader.jar", *pathlib.Path(out).glob("*.class")], check=True)
-            adb("push", f"{out}/reader.jar", "/data/local/tmp/reader.jar")
-        run = "CLASSPATH=/data/local/tmp/reader.jar:/system/framework/uiautomator.jar exec app_process /system/bin ScreenReader"
-        self.program = subprocess.Popen(["adb", "shell", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        said = []
-        for line in self.program.stdout:
-            said.append(line)
-            if line.strip() == "READY":
-                return
-        raise SystemExit("The screen reader didn't start:\n" + "".join(said))
-
-    def look(self):
-        """What is on the screen: (words, middle x, middle y, class)."""
-        self.program.stdin.write("\n")
-        self.program.stdin.flush()
-        found = []
-        for line in self.program.stdout:
-            if line.strip() == "END":
-                return found
-            parts = line.rstrip("\r\n").split("\t")
-            if len(parts) == 3:
-                x1, y1, x2, y2 = map(int, parts[1].split())
-                if x2 > x1 and y2 > y1:
-                    found.append((parts[2], (x1 + x2) // 2, (y1 + y2) // 2, parts[0]))
-        raise SystemExit("The screen reader stopped.")
+def newest(folder):
+    """The newest version of something in Android's SDK."""
+    return max((pathlib.Path(os.environ["ANDROID_HOME"]) / folder).glob("*"), key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)])
 
 
-reader = None
+def install_reader():
+    """Build and turn on dev/screen-reader, which reads the screen the way TalkBack does. Says how to undo it."""
+    before = {name: shell(f"settings get secure {name}").strip() for name in ("enabled_accessibility_services", "accessibility_enabled")}
+
+    def undo():
+        for name, value in before.items():
+            shell(f"settings delete secure {name}" if value in ("null", "") else f"settings put secure {name} '{value}'", check=False)
+        adb("uninstall", "dev.shannon.reader", check=False)
+
+    src, tools, sdk = HERE / "screen-reader", newest("build-tools"), newest("platforms") / "android.jar"
+
+    def run(*command):
+        subprocess.run([str(c) for c in command], check=True)
+
+    with tempfile.TemporaryDirectory() as t:
+        out = pathlib.Path(t)
+        run(tools / "aapt2", "compile", "--dir", src / "res", "-o", out / "res.zip")
+        run(tools / "aapt2", "link", "-I", sdk, "--manifest", src / "AndroidManifest.xml", "-o", out / "bare.apk", out / "res.zip")
+        run("javac", "--release", "11", "-cp", sdk, "-d", out / "classes", src / "Reader.java")
+        run(tools / "d8", "--lib", sdk, "--min-api", "30", "--output", out, *(out / "classes").rglob("*.class"))
+        with zipfile.ZipFile(out / "bare.apk", "a") as z:
+            z.write(out / "classes.dex", "classes.dex")
+        run(tools / "zipalign", "-p", "4", out / "bare.apk", out / "reader.apk")
+        run("keytool", "-genkeypair", "-keystore", out / "key.jks", "-storepass", "reader", "-alias", "reader", "-keyalg", "RSA", "-dname", "CN=tour")
+        run(tools / "apksigner", "sign", "--ks", out / "key.jks", "--ks-pass", "pass:reader", out / "reader.apk")
+        adb("install", "-r", str(out / "reader.apk"))
+    for _ in range(20):
+        # Android forgets the setting while it doesn't know the service yet, just after installing it.
+        shell("settings put secure enabled_accessibility_services dev.shannon.reader/dev.shannon.reader.Reader; settings put secure accessibility_enabled 1")
+        time.sleep(2)
+        if "@END" in look():
+            return undo
+    raise SystemExit("The screen reader didn't start: " + shell("dumpsys accessibility | grep services; logcat -d | grep -iE 'accessib|dev.shannon.reader' | tail -40"))
+
+
+def look():
+    return shell("am broadcast -a dev.shannon.reader.LOOK -p dev.shannon.reader")
 
 
 def nodes():
-    global reader
-    reader = reader or ScreenReader()
-    return reader.look()
+    """What a screen reader finds on the screen: (words, middle x, middle y, class)."""
+    found = []
+    for line in look().splitlines():
+        parts = line.split("\t")
+        if parts[0] == "@" and len(parts) == 4:
+            x1, y1, x2, y2 = map(int, parts[2].split())
+            if x2 > x1 and y2 > y1:
+                found.append((parts[3].removesuffix('"'), (x1 + x2) // 2, (y1 + y2) // 2, parts[1]))
+    return found
 
 
 def find(words, seconds=30, kind=None):
@@ -159,9 +169,11 @@ def main():
             code = m[1]
             break
     assert code, "Shannon gave no pairing code"
+    undo = install_reader()
     try:
         tour(code)
     finally:
+        undo()
         home.terminate()
 
 
