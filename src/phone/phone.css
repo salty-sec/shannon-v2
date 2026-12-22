@@ -224,5 +224,6 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
   .spin { animation-duration: 3s; }
 }
 
-/* Only for a screen reader. */
-.aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Only for a screen reader. Nothing of it shows, but it has to have some size: at a single pixel Android's web view takes
+   too little notice of it for `Say` to do its other work (see there). */
+.aloud { position: absolute; width: 28px; height: 24px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; padding: 12px 14px; }

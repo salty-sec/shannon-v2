@@ -93,8 +93,7 @@ def nodes():
         parts = line.split("\t")
         if parts[0] == "@" and len(parts) == 4:
             x1, y1, x2, y2 = map(int, parts[2].split())
-            # Words that are only said aloud are a pixel in size.
-            if x2 - x1 > 3 and y2 - y1 > 3:
+            if x2 > x1 and y2 > y1:
                 found.append((parts[3].removesuffix('"'), (x1 + x2) // 2, (y1 + y2) // 2, parts[1]))
     return found
 
