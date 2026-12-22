@@ -119,6 +119,7 @@ jobs:
     env:
       # What a Pixel 9a runs, and its screen.
       IMAGE: system-images;android-36;google_apis;x86_64
+      ANDROID_AVD_HOME: /home/runner/avd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -133,10 +134,11 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: An emulator with the Pixel 9a's screen
         run: |
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" emulator platform-tools "$IMAGE" < /dev/null | grep -v '%' || true
           echo no | "$tools/avdmanager" create avd --name pixel9a --package "$IMAGE" --device pixel_6
-          printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$HOME/.android/avd/pixel9a.avd/config.ini"
+          printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/pixel9a.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd pixel9a -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics > emulator.log 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
