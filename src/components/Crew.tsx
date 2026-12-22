@@ -3,6 +3,7 @@
 // one cyan eye and one cybernetic yellow one (which doesn't blink), a neon collar and a lit tail. The Professor is an
 // old scientist with a shock of white hair, a big moustache and glowing glasses.
 import type { Companion } from '../settings'
+import { Armadillo, Shrimp, Spider } from './Critters'
 import { Snail, SnailStage, pixels, useFrame, useScanlines, type Mood, type Rows } from './Snail'
 
 const INK: Record<string, string> = {
@@ -127,6 +128,8 @@ const SUMS: Rows[] = [
 ]
 /** A heart, in the notes' pixels: the cat, content. */
 const HEART: Rows = ['.x.x.', 'xxxxx', 'xxxxx', '.xxx.', '..x..']
+/** A bubble: the shrimp. */
+const BUBBLE: Rows = ['.xxx.', 'x...x', 'x.x.x', 'x...x', '.xxx.']
 function Glyph({ rows, scale = 2 }: { rows: Rows; scale?: number }) {
   return (
     <svg className="crew-sum" width={5 * scale} height={5 * scale} viewBox="0 0 5 5" shapeRendering="crispEdges" aria-hidden="true">
@@ -142,21 +145,38 @@ export const COMPANIONS: [Companion, string, string][] = [
   ['snail', 'Shannon', 'the snail'],
   ['cat', 'Glitch', 'a street cat with a cyber eye'],
   ['professor', 'The Professor', 'wild hair, glowing glasses'],
+  ['armadillo', 'Armadillo', 'rolls up to think'],
+  ['spider', 'Jumping spider', 'hops after flies'],
+  ['shrimp', 'Cherry shrimp', 'never stops paddling'],
 ]
 
 /** One of the crew, by name. */
 export function Buddy({ who, mood, scale = 2, hologram = false }: { who: Companion; mood: Mood; scale?: number; hologram?: boolean }) {
   if (who === 'cat') return <Cat mood={mood} scale={scale} hologram={hologram} />
   if (who === 'professor') return <Professor mood={mood} scale={scale} hologram={hologram} />
+  if (who === 'armadillo') return <Armadillo mood={mood} scale={scale} hologram={hologram} />
+  if (who === 'spider') return <Spider mood={mood} scale={scale} hologram={hologram} />
+  if (who === 'shrimp') return <Shrimp mood={mood} scale={scale} hologram={hologram} />
   return <Snail mood={mood} scale={scale} hologram={hologram} />
 }
 
 /**
  * The stage above the message box: your companion while the model works. The snail scoots and dances; the cat's tail
- * goes and hearts float up; the Professor's sums float up. When something needs you: the "!", or his light bulb.
+ * goes and hearts float up; the Professor's sums float up; the armadillo rolls to and fro, the spider hops after a fly,
+ * and the shrimp swims, with bubbles. When something needs you: the "!", or his light bulb.
  */
 export function CompanionStage({ who, mood }: { who: Companion; mood: Mood }) {
   if (who === 'snail') return <SnailStage mood={mood} />
+  if (who === 'armadillo' || who === 'spider' || who === 'shrimp') {
+    const Critter = { armadillo: Armadillo, spider: Spider, shrimp: Shrimp }[who]
+    return (
+      <span className={`crew-stage roams ${who} ${mood}`}>
+        <Critter mood={mood} roam />
+        {mood === 'busy' && who === 'shrimp' && ['s1', 's2'].map((n) => <span key={n} className={`crew-float ${n}`}><Glyph rows={BUBBLE} scale={n === 's1' ? 2 : 1} /></span>)}
+        {mood === 'waiting' && <span className="snail-alert" aria-hidden="true">!</span>}
+      </span>
+    )
+  }
   const floats: [Rows, string][] = who === 'cat' ? [[HEART, 's1'], [HEART, 's2']] : [[SUMS[0], 's1'], [SUMS[1], 's2'], [SUMS[2], 's3']]
   return (
     <span className={`crew-stage ${who} ${mood}`}>

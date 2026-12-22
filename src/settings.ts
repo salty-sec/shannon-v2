@@ -6,7 +6,7 @@ import { store } from './store'
 
 export type Palette = 'signal' | 'aurora' | 'dusk' | 'slate' | 'cyberpunk'
 export type Glass = 'clear' | 'frosted' | 'solid'
-export type Companion = 'snail' | 'cat' | 'professor'
+export type Companion = 'snail' | 'cat' | 'professor' | 'armadillo' | 'spider' | 'shrimp'
 
 export interface Look {
   palette: Palette
