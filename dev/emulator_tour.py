@@ -160,7 +160,7 @@ def tour(code):
     hide_keyboard()
     picture("02-new")
     tap("Start in troc-fitness")
-    find("Allow for this session", 90)
+    find("Allow for this session", 240)
     picture("03-needs-you")
     shell("cmd uimode night yes")
     time.sleep(3)
