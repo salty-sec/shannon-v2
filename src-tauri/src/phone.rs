@@ -64,6 +64,8 @@ pub struct Phone {
     focus: Mutex<Focus>,
     /// Try again now, rather than when the wait is over.
     retry: Notify,
+    /// The connection turned out to be dead: end it, and connect again.
+    dead: Notify,
     /// Goes up when the phone is paired anew or forgotten, which ends the connection there was.
     paired: tokio::sync::watch::Sender<u64>,
     watcher: Mutex<Watcher>,
@@ -405,6 +407,7 @@ impl Phone {
                     Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => return Ended::Lost,
                     Ok(Some(Ok(_))) => {}
                 },
+                _ = self.dead.notified() => return Ended::Lost,
                 Some(v) = rx.recv() => {
                     if socket.send(Message::text(v.to_string())).await.is_err() {
                         return Ended::Lost;
@@ -604,6 +607,7 @@ pub fn start(app: &AppHandle) {
         next: AtomicU64::new(1),
         focus: Mutex::new(Focus::default()),
         retry: Notify::new(),
+        dead: Notify::new(),
         paired: tokio::sync::watch::channel(0).0,
         watcher: Mutex::new(Watcher::default()),
     });
@@ -690,6 +694,18 @@ pub fn phone_focus(phone: PhoneState<'_>, focus: Focus) {
     }
     if back {
         phone.retry.notify_waiters();
+        // While the phone slept, the connection may have died without a word. If home doesn't answer soon, start over
+        // rather than show old news as if it were live.
+        let phone = phone.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            let ask = phone.call("ping", json!({}));
+            if tokio::time::timeout(Duration::from_secs(6), ask)
+                .await
+                .is_err()
+            {
+                phone.dead.notify_waiters();
+            }
+        });
     }
 }
 

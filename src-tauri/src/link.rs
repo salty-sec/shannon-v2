@@ -637,6 +637,7 @@ async fn call(hub: &Arc<Hub>, method: &str, params: Value) -> Result<Value, Stri
     }
     let p: Named = parse(params)?;
     match method {
+        "ping" => Ok(Value::Null),
         "state" => {
             let mut v = hub.state().await;
             v["last_session"] = store::load("last-session");

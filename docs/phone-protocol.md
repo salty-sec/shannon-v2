@@ -36,6 +36,7 @@ What Shannon tells by itself has an `event`, a `payload` and a `seq`, a number t
 | Method | Params | Answer |
 | --- | --- | --- |
 | `focus` | `session` (or null), `background` | What the phone is showing. `betty-event`s are sent only for that session. With `background` true, only what a notification could be about is sent: `session`, `file`, and the swarm's messages, start and stop. An `id` isn't needed. |
+| `ping` | | Null: to see whether the connection still works |
 | `state` | | `seq`, `sessions`, `swarm` (a snapshot or null), `files`, `last_session`, `saved_swarm` |
 | `history` | `session` | `seq` and all of that session's `events` so far. Streamed words are joined, and each event has the time it came as `at`. A swarm's agent is `swarm:NAME`. |
 | `profiles` | `host` | Betty's profiles there |

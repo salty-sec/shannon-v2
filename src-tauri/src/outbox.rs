@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), ["photo.png"]);
         let again = Outbox::open(store.clone(), Arc::new(|_| ()));
         let kept: Vec<String> = again.list().into_iter().map(|f| f.id).collect();
-        assert_eq!(kept, [f.id.clone()]);
+        assert_eq!(kept, std::slice::from_ref(&f.id));
         let (_, copy) = again.get(&f.id).unwrap();
         assert_eq!(std::fs::read(copy).unwrap(), [0u8, 159, 146, 150]);
         assert!(again.remove(&f.id));
