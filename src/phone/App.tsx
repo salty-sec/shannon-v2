@@ -78,7 +78,7 @@ export default function App() {
   const tab = !id && screen !== 'new'
   const waiting = Object.values(h.known.sessions).filter((s) => s.waiting).length
   return (
-    <div className={'phone v' + V} role={V === 'Q' || V === 'R' || V === 'W' ? 'group' : undefined}>
+    <div className={'phone v' + V} role={V === 'R' ? 'group' : undefined}>
       <Settle V={V} />
       <Say {...news(h.known, screen, id, part)} />
       {offline && (
@@ -139,21 +139,35 @@ function news(known: ReturnType<typeof useHome>['known'], screen: string, id: st
   return { text: 'Sessions screen' + (n ? `, ${n} waiting for you` : '') }
 }
 
-// Once things have settled, changes something about the containers themselves.
 function Settle({ V }: { V: string }) {
   useEffect(() => {
-    if (V !== 'R' && V !== 'W') return
+    if (V === 'P') return
     let t = 0
     let n = 0
+    const grew = new Set<Element>()
     const poke = () => {
       n++
-      for (const e of document.querySelectorAll('.phone, .talk, .talk > .block:last-child')) e.setAttribute('aria-label', n % 2 ? 'Shannon' : 'Shannon app')
+      if (V === 'R') for (const e of document.querySelectorAll('.phone, .talk, .talk > .block:last-child')) e.setAttribute('aria-label', n % 2 ? 'Shannon' : 'Shannon app')
+      if (V !== 'X') return
+      const marks = [...grew].filter((e) => e.isConnected).map((e) => {
+        const m = document.createElement('span')
+        m.className = 'aloud'
+        m.dataset.mark = ''
+        m.textContent = '\u2026'
+        e.append(m)
+        return m
+      })
+      grew.clear()
+      setTimeout(() => marks.forEach((m) => m.remove()), 400)
     }
-    const m = new MutationObserver(() => {
+    const m = new MutationObserver((all) => {
+      const real = all.filter((r) => [...r.addedNodes].some((x) => !(x instanceof HTMLElement && 'mark' in x.dataset)))
+      if (!real.length) return
+      for (const r of real) if (r.target instanceof Element) grew.add(r.target)
       clearTimeout(t)
-      t = window.setTimeout(poke, 500)
+      t = window.setTimeout(poke, 300)
     })
-    m.observe(document.querySelector('.phone')!, { childList: true, characterData: true, subtree: true })
+    m.observe(document.querySelector('.phone')!, { childList: true, subtree: true })
     return () => (clearTimeout(t), m.disconnect())
   }, [V])
   return null
