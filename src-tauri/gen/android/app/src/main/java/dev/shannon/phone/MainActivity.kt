@@ -1,5 +1,6 @@
 package dev.shannon.phone
 
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
 import androidx.activity.OnBackPressedCallback
@@ -26,5 +27,12 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  /** The phone went dark or light while the app was open: the page follows by itself, what is behind it must be told. */
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    window.setBackgroundDrawableResource(R.color.window)
+    enableEdgeToEdge()
   }
 }

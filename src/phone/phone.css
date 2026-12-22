@@ -78,6 +78,7 @@ select.field { appearance: none; padding-right: 40px; text-overflow: ellipsis; b
 .field::placeholder, .composer textarea::placeholder { color: var(--faint); opacity: 1; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .choices.column { flex-direction: column; align-items: stretch; }
+.choices > [role='status'], .choices > [role='alert'] { order: 1; flex-basis: 100%; }
 .choices.pad { padding: 10px 14px 14px; }
 .form { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
 .form > label, .pair > label { display: flex; flex-direction: column; gap: 7px; font-size: .875rem; font-weight: 500; }
