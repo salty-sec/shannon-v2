@@ -39,12 +39,54 @@ npm run tauri build
 
 The `.deb` and the AppImage end up under `src-tauri/target/release/bundle/`.
 
+## Building the phone app
+
+The phone app is the same Tauri project built for Android: the Rust in `src-tauri/`, the interface in `src/phone/`, and
+an Android project in `src-tauri/gen/android/`. GitHub builds it for every pull request (`docs/phone.md` says where to
+find the APK), so you only need this to work on it. On top of the list above it takes:
+
+- **A JDK**, 17 or newer.
+- **Android's SDK and NDK**, from [Android Studio](https://developer.android.com/studio) (in its SDK Manager: Android
+  SDK Platform 36, Build-Tools, Platform-Tools and NDK). Then say where they are:
+
+  ```sh
+  export ANDROID_HOME="$HOME/Android/Sdk"
+  export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 "$ANDROID_HOME/ndk" | tail -1)"
+  ```
+
+- **Rust for the phone's processor**: `rustup target add aarch64-linux-android` (and `x86_64-linux-android` for an
+  emulator).
+
+```sh
+npx tauri android build --apk --target aarch64    # an APK to install
+npx tauri android dev                             # run it on a phone on USB, reloading as you change it
+```
+
+The APK ends up under `src-tauri/gen/android/app/build/outputs/apk/`. It is signed with your computer's debug key unless
+`SHANNON_KEYSTORE` names a key of your own (with `SHANNON_KEYSTORE_PASSWORD`).
+
+Most of the phone app can be worked on without any of that. `shannon phone-preview` opens the phone's interface in a
+phone-sized window on your computer, with the real connection; only Android's own parts (Downloads, notifications,
+staying connected while closed) are stood in for:
+
+```sh
+(cd src-tauri && cargo run -- serve)        # in one terminal: Shannon without a window, which prints a pairing code
+npm run tauri dev -- -- -- phone-preview    # in another: the phone's interface; the address to type is 127.0.0.1
+```
+
+`SHANNON_BETTY=dev/stand-in-betty.py` puts a stand-in in Betty's place that plays a short scripted session, so no
+model is needed either.
+
 ## Checking your changes
 
 ```sh
 npm run typecheck                          # the interface
-cd src-tauri && cargo clippy && cargo fmt --check
+cd src-tauri && cargo clippy --all-targets && cargo fmt --check && cargo test
 ```
+
+`cargo test` includes the phone link from a phone's side (`tests/link.rs`), with the stand-in Betty, which needs Python
+3.11 or newer. With an emulator or a phone on USB, `dev/emulator_tour.py` installs the phone app and walks through its
+screens. CI runs all of this on every pull request.
 
 ## Running a swarm without the window
 

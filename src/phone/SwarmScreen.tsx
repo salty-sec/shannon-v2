@@ -19,14 +19,14 @@ function Agent({ a }: { a: BoardAgent }) {
       <span className="grow">
         <span className="line">
           <span className="name cut">
-            {a.name} {a.role === 'coordinator' && <span className="pill">lead</span>}
+            {a.name} {a.role === 'coordinator' && <span className="pill">coordinator</span>}
           </span>
           <span className={'small ' + (bad ? 'bad' : a.status === 'stalled' ? 'warn' : a.status === 'working' ? 'accent' : 'faint')}>{SAID[a.status] ?? a.status}</span>
         </span>
         <span className="cut dim">
           {a.model} on {a.machine}
         </span>
-        {a.detail && <span className="cut faint mono small">{a.detail}</span>}
+        {a.detail && a.status !== 'idle' && <span className="cut faint mono small">{a.detail}</span>}
         <span className="ctx">
           <span className="bar" aria-hidden="true">
             <span className={share >= 80 ? 'warnish' : ''} style={{ width: `${share}%` }} />
@@ -42,7 +42,7 @@ function Agent({ a }: { a: BoardAgent }) {
 function Post({ m }: { m: BoardMessage }) {
   const [open, setOpen] = useState(false)
   const long = m.text.length > 420
-  const kind = m.kind === 'system' ? ' system' : m.kind === 'question' ? ' question' : m.from === 'person' ? ' mine' : ''
+  const kind = m.kind === 'system' ? ' system' : m.kind === 'question' ? ' question' : m.from === 'person' ? ' mine' : m.to === 'person' ? ' to-you' : ''
   const name = (n: string) => (n === 'person' ? 'you' : n === 'all' ? 'everyone' : n)
   return (
     <article className={'post' + kind}>

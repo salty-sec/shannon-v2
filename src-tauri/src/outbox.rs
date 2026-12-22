@@ -34,7 +34,7 @@ const MAX_FILE: u64 = 512 * 1024 * 1024;
 const KEPT: usize = 200;
 
 /// A file in the outbox, as the app and the phone see it.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sent {
     pub id: String,
     pub name: String,
@@ -355,7 +355,8 @@ mod tests {
         assert_eq!((f.size, f.name.as_str()), (4, "photo.png"));
         assert_eq!(*heard.lock().unwrap(), ["photo.png"]);
         let again = Outbox::open(store.clone(), Arc::new(|_| ()));
-        assert_eq!(again.list(), vec![f.clone()]);
+        let kept: Vec<String> = again.list().into_iter().map(|f| f.id).collect();
+        assert_eq!(kept, [f.id.clone()]);
         let (_, copy) = again.get(&f.id).unwrap();
         assert_eq!(std::fs::read(copy).unwrap(), [0u8, 159, 146, 150]);
         assert!(again.remove(&f.id));

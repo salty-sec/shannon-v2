@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The same as --bg and --accent in src/phone/phone.css. -->
+    <!-- The same as the bg and accent colours in src/phone/phone.css. -->
     <color name="window">#FBFBFA</color>
     <color name="accent">#4F4FD6</color>
 </resources>

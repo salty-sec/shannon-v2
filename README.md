@@ -26,6 +26,10 @@ it drives Betty in two ways:
   conversation, and see the files they hand each other. When an agent goes down, stalls or can't reach its model
   server, the board says so and tells the coordinator, so nobody waits on it. `docs/swarm.md` explains it.
 
+There is also an app for your **phone** (Android). It connects to Shannon at home, over your own network or a VPN, and
+shows the conversations and the swarm as they go; you can answer, steer and start work from it, and the agents can send
+finished files to it. `docs/phone.md` says how to set it up and install it.
+
 Still to come from the spec: the live preview of pages, voice input, the Running tab for background commands, session
 history and search, the command palette, and the settings screen beyond the palette switch.
 
@@ -40,6 +44,8 @@ npm run tauri dev       # run it while developing
 npm run tauri build     # a .deb and an AppImage in src-tauri/target/release/bundle/
 ```
 
+`shannon serve` runs it without a window, for a computer that only your phone talks to.
+
 Shannon finds Betty as `betty` on the `PATH`, then `~/.local/bin/betty` (or the program named in `SHANNON_BETTY`). It
 needs a Betty new enough to list its profiles as JSON (`betty profiles --json`).
 
@@ -49,7 +55,7 @@ The first Shannon is its own project and carries on independently. Shannon v2 do
 
 ## Systems
 
-Linux first, Mac later. Windows is not a target.
+Linux first, Mac later. Windows is not a target. The phone app is for Android 11 and newer.
 
 ## Licence
 

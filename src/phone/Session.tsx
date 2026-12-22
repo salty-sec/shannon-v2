@@ -120,7 +120,7 @@ export function Changes({ c, session, saves, setSaves }: { c: Conversation | nul
               <span className="grow">
                 <span className="mono cut">
                   {base(f.path)}
-                  {f.written && <span className="pill">written</span>}
+                  {f.written && <span className="pill">whole file</span>}
                 </span>
                 <span className="mono cut faint small">{f.path}</span>
               </span>

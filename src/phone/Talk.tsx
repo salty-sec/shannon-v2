@@ -227,7 +227,24 @@ function Plan({ it, answers }: { it: Of<'plan'>; answers: Answers }) {
   )
 }
 
-type Block = { key: string; steps: (Tool | Of<'thinking'>)[] } | { key: string; item: Item }
+/** What Betty says while it starts (its sandbox, the tools it left out), folded away: it is rarely what you came for. */
+function Starting({ notes }: { notes: Of<'notice'>[] }) {
+  const [open, setOpen] = useState(false)
+  const bad = notes.some((n) => n.tone === 'error')
+  return (
+    <div className="panel steps">
+      <button className="row" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className={'turn' + (open ? ' open' : '')}>
+          <Icon name="chevron" size={14} />
+        </span>
+        <span className={'grow cut' + (bad ? ' bad' : '')}>{bad ? 'Something went wrong while starting' : `${plural(notes.length, 'note')} from starting up`}</span>
+      </button>
+      {open && notes.map((n) => <pre key={n.id} className="out">{n.text}</pre>)}
+    </div>
+  )
+}
+
+type Block = { key: string; notes: Of<'notice'>[] } | { key: string; steps: (Tool | Of<'thinking'>)[] } | { key: string; item: Item }
 
 /** Fold the runs of steps; files, words and what waits for the person stand on their own. */
 function blocks(items: Item[]): Block[] {
@@ -240,7 +257,10 @@ function blocks(items: Item[]): Block[] {
     run = []
     files = []
   }
-  for (const it of items) {
+  let first = items.findIndex((i) => i.kind !== 'notice')
+  if (first < 0) first = items.length
+  if (first > 0) out.push({ key: 'starting', notes: items.slice(0, first) as Of<'notice'>[] })
+  for (const it of items.slice(first)) {
     if (it.kind === 'tool' && it.status === 'waiting') {
       flush()
       out.push({ key: 'ask-' + it.id, item: it })
@@ -287,8 +307,14 @@ export function Talk({ c, who, answers, empty }: { c: Conversation; who: string;
         stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
       }}
     >
-      {all.length === 0 && empty}
+      {!all.some((b) => !('notes' in b)) && empty}
       {all.map((b, i) => {
+        if ('notes' in b)
+          return (
+            <div className="block" key={b.key}>
+              <Starting notes={b.notes} />
+            </div>
+          )
         const mine = 'item' in b && b.item.kind === 'user'
         const opens = !mine && speaker !== 'model'
         speaker = mine ? 'person' : 'model'

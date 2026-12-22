@@ -534,6 +534,9 @@ async fn talk(mut socket: WebSocket, s: Served, phone: Phone) {
                     // match what the phone has been sent.
                     "focus" => {
                         focus = serde_json::from_value(params).unwrap_or_default();
+                        if id.is_null() {
+                            continue;
+                        }
                         json!({"id": id, "ok": null})
                     }
                     "history" => {

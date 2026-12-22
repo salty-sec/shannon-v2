@@ -34,6 +34,15 @@ pub fn run_phone() {
     let builder = builder.plugin(device::plugin());
     builder
         .setup(|app| {
+            #[cfg(desktop)]
+            {
+                // The preview's window, the size of a Pixel 9a's screen.
+                use tauri::{LogicalSize, Manager};
+                if let Some(w) = app.get_webview_window("main") {
+                    w.set_min_size(None::<LogicalSize<f64>>)?;
+                    w.set_size(LogicalSize::new(412.0, 892.0))?;
+                }
+            }
             phone::start(app.handle());
             Ok(())
         })
