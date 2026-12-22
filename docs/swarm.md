@@ -34,11 +34,14 @@ Betty's sandbox, which lets them write only in their work folder and gives them 
 
 ## The board's tools
 
-Each agent has seven tools for the board, on top of all of Betty's own:
+Each agent has these tools for the board, on top of all of Betty's own:
 
 | Tool | What it does |
 | --- | --- |
 | `board_post` | Send a message to one agent, to everyone, or to the person watching. |
+| `board_assign` | Give an agent (or itself) one piece of work. It goes on the shared task list and wakes that agent. |
+| `board_task` | Move a task on: doing, done or blocked, with a short note. Whoever gave it out is told when it is done or blocked. |
+| `board_tasks` | The shared task list. |
 | `board_read` | Read the messages sent to it, to everyone, and by it. |
 | `board_agents` | Who is on the board: role, computer, model, status, how full each one's context is, and when it was last heard from. |
 | `board_watch` | What one agent has been doing lately: its tool calls, replies and errors. |
@@ -65,7 +68,10 @@ taken as the answer.
 
 ## Watching
 
-Each agent has a card with its status, its model and computer, a bar showing how full its context is, what it is
-doing right now, and its last few steps. Click a card to open that agent's whole conversation beside the board. The
-board shows every message, with the board's health notes and questions marked; you can write to any agent, or to
-everyone. Files the agents hand each other are listed on the right; click one to read it.
+- **Agents.** Each has a card with its status, its computer and model, a ring showing how full its context is, its
+  reading and writing speeds, the task it is on and what it is doing right now. Click a card to open that agent's whole
+  conversation beside the board, with its own task list and what fills its context.
+- **Tasks.** The team's shared list: what is under way, waiting, blocked and done, who has each task and for how long.
+- **Message board.** Every message, with tasks given out, questions and the board's health notes marked. You can write
+  to any agent, or to everyone.
+- **Files.** What the agents have handed each other; click one to read it.

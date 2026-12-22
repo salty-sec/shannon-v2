@@ -8,7 +8,7 @@
 //! waits on it.
 
 use crate::{
-    agent::{self, Agent, Launch, Output, sh_quote},
+    agent::{self, Agent, Launch, Output},
     board::{self, AgentInfo, Board, Emit, Message, Question},
 };
 use serde::{Deserialize, Serialize};
@@ -60,8 +60,9 @@ and you reach one another only through the message board: the board_* tools. The
 the board and gives you tasks there.
 
 - When a task arrives, look at who is on the board (board_agents) and split the task into pieces that can be done
-  separately. Give each worker one clear, self-contained piece with board_post: what to make, the exact file names,
-  the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too.
+  separately. Give each worker one clear, self-contained piece with board_assign: what to make, the exact file names,
+  the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too, and
+  assign it to yourself, so the shared task list shows the whole job.
 - The others can't see your folder, and you can't see theirs. Work moves between computers only as board files
   (board_put_file, board_get_file).
 - After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
@@ -70,8 +71,9 @@ the board and gives you tasks there.
 - Agents differ in speed. One that board_agents shows as working and heard from recently is busy, not stuck; give
   the slower ones the pieces that reward careful thought. One that is down, stalled or in error won't answer: do its
   piece yourself or give it to another worker, and say so on the board.
-- Check what comes back: put the pieces together here and run them, and send a piece back with what's wrong if it
-  doesn't work.
+- Check what comes back: put the pieces together here and run them. If a piece doesn't work, send it back with what's
+  wrong (board_post), or assign the fix.
+- Mark your own tasks done as you finish them (board_task).
 - When the whole task is done and checked, put the finished files on the board and post a short report to \"person\":
   what was built, how you checked it, and which board files hold it.
 - Keep messages short and concrete; code and long text go in files. Post only when you have work to give, a result,
@@ -84,11 +86,11 @@ reach one another only through the message board: the board_* tools. The coordin
 tasks there.
 
 - Do the task you're given here, in this folder, and check it: run it, run its tests.
-- Hand your work over as board files (board_put_file), named as the task asks, then post a short report to
-  `{coordinator}` with board_post: what you made, the file names, and how you checked it.
+- Hand your work over as board files (board_put_file), named as the task asks, then mark the task done with
+  board_task: what you made, the file names, and how you checked it. `{coordinator}` hears of it at once.
 - The others can't see this folder; files from them come through board_get_file.
-- If the task is unclear or can't be done as asked, ask `{coordinator}` (your question tool reaches them) or say so
-  with board_post, rather than guessing.
+- If the task is unclear, ask `{coordinator}` (your question tool reaches them) rather than guessing. If it can't be
+  done, mark it blocked with board_task and say why.
 - After reporting, end your turn. You are woken when the next message arrives for you.
 - Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
   whoever it goes to.";
@@ -117,6 +119,8 @@ pub struct Swarm {
     coordinator: String,
     stall: Duration,
     stop_server: Mutex<Option<oneshot::Sender<()>>>,
+    /// Where each agent works: its computer (None: this one) and folder, for looking at its files.
+    places: Mutex<HashMap<String, (Option<String>, String)>>,
     emit: Emit,
     /// Set when the person stops the swarm: agents ending then are stopped, not down.
     stopping: std::sync::atomic::AtomicBool,
@@ -165,6 +169,7 @@ impl Swarm {
             coordinator: coordinator.clone(),
             stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
             stop_server: Mutex::new(Some(stop)),
+            places: Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
         });
@@ -248,16 +253,12 @@ impl Swarm {
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let path = dir.join(format!("{}.toml", spec.name));
                 write_private(&path, &settings)?;
-                let wd = expand_home(&spec.workdir);
+                let wd = agent::local_dir(&spec.workdir).display().to_string();
                 std::fs::create_dir_all(&wd).map_err(|e| format!("couldn't make {wd}: {e}"))?;
                 (path.display().to_string(), wd)
             }
             Some(h) => {
-                let wd = if let Some(rest) = spec.workdir.strip_prefix("~/") {
-                    format!("$HOME/{}", sh_quote(rest))
-                } else {
-                    sh_quote(&spec.workdir)
-                };
+                let wd = agent::remote_dir(&spec.workdir);
                 let script = format!(
                     "set -e; d=\"$HOME/.local/state/shannon-v2/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{name}.toml\"; \
                      cd {wd} && pwd; echo \"$d/{name}.toml\"",
@@ -270,6 +271,10 @@ impl Swarm {
                 (path, wd)
             }
         };
+        self.places
+            .lock()
+            .unwrap()
+            .insert(spec.name.clone(), (host.clone(), workdir.clone()));
         let role = if spec.role == "coordinator" {
             COORDINATOR
         } else {
@@ -324,6 +329,11 @@ impl Swarm {
         Ok(())
     }
 
+    /// The computer and folder an agent works in.
+    pub fn place(&self, name: &str) -> Option<(Option<String>, String)> {
+        self.places.lock().unwrap().get(name).cloned()
+    }
+
     /// Post the board's own note about an agent's health to the coordinator (once per state).
     fn note(&self, about: &str, state: &str, text: &str) {
         {
@@ -340,7 +350,26 @@ impl Swarm {
         } else {
             self.coordinator.as_str()
         };
-        self.board.post("board", to, text, "system");
+        // What it leaves unfinished, so its work can go to someone else.
+        let open = self.board.open_tasks(about);
+        let text = if open.is_empty() {
+            text.to_string()
+        } else {
+            let list: Vec<String> = open
+                .iter()
+                .map(|t| format!("{} ({})", t.id, t.title))
+                .collect();
+            format!(
+                "{text}\n\nIt had {}: {}.",
+                if open.len() == 1 {
+                    "this task"
+                } else {
+                    "these tasks"
+                },
+                list.join(", ")
+            )
+        };
+        self.board.post("board", to, &text, "system");
     }
 
     fn handle(self: &Arc<Self>, name: &str, out: Output) {
@@ -512,9 +541,14 @@ impl Swarm {
             }
             "tool_call" => {
                 let tool = s("name");
-                if tool.ends_with("board_post")
-                    && let Some(l) = self.live.lock().unwrap().get_mut(name)
-                {
+                // Marking a task done or blocked tells whoever gave it, as a message does.
+                let told = tool.ends_with("board_post")
+                    || (tool.ends_with("board_task")
+                        && matches!(
+                            event.pointer("/args/status").and_then(Value::as_str),
+                            Some("done" | "blocked")
+                        ));
+                if told && let Some(l) = self.live.lock().unwrap().get_mut(name) {
                     l.posted = true;
                 }
                 let short = tool.trim_start_matches("mcp__board__").to_string();
@@ -752,6 +786,16 @@ impl Swarm {
             return;
         }
         let msgs = std::mem::take(&mut l.queue);
+        // A task given to it is under way from here.
+        for id in msgs.iter().filter_map(|m| m.task) {
+            if self
+                .board
+                .task(id)
+                .is_some_and(|t| t.owner == name && t.status == "todo")
+            {
+                self.board.move_task(id, "doing", None);
+            }
+        }
         let mut text = String::from("New on the board for you:\n\n");
         for m in &msgs {
             let who = if m.kind == "system" {
@@ -767,7 +811,7 @@ impl Swarm {
             ));
         }
         text.push_str(&format!(
-            "(You are {name}. Answer on the board with board_post.)"
+            "(You are {name}. Answer on the board: board_task for a task, board_post for anything else.)"
         ));
         l.woken_by = msgs
             .iter()
@@ -854,13 +898,6 @@ impl Swarm {
         if let Some(stop) = self.stop_server.lock().unwrap().take() {
             let _ = stop.send(());
         }
-    }
-}
-
-fn expand_home(p: &str) -> String {
-    match (p.strip_prefix("~/"), dirs::home_dir()) {
-        (Some(rest), Some(h)) => h.join(rest).display().to_string(),
-        _ => p.to_string(),
     }
 }
 

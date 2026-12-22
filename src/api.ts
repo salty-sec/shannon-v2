@@ -18,6 +18,22 @@ export interface Profile {
   effort?: string
   source?: string
   error?: string
+  /** Its server answered when asked: null when it's out on the internet, and wasn't asked. */
+  up?: boolean | null
+  /** How its server is looked after, when Betty can start or stop it. */
+  server?: { start: boolean; stop: boolean } | null
+}
+
+/** A conversation Betty has saved. */
+export interface Saved {
+  id: string
+  cwd: string
+  model: string
+  /** When it last changed (seconds since the epoch). */
+  changed: number
+  requests: number
+  /** The first thing said in it (the start of it). */
+  first: string
 }
 
 export interface AgentSpec {
@@ -55,7 +71,21 @@ export interface BoardMessage {
   from: string
   to: string
   text: string
-  kind: 'message' | 'system' | 'question' | 'answer'
+  kind: 'message' | 'system' | 'question' | 'answer' | 'task'
+  task?: number
+}
+
+/** A piece of work on the team's shared list. */
+export interface BoardTask {
+  id: number
+  title: string
+  detail: string
+  owner: string
+  by: string
+  status: 'todo' | 'doing' | 'done' | 'blocked'
+  note: string
+  ts: number
+  updated: number
 }
 
 export interface BoardFile {
@@ -74,6 +104,7 @@ export interface Activity {
 export interface BoardSnapshot {
   agents: BoardAgent[]
   messages: BoardMessage[]
+  tasks?: BoardTask[]
   files: BoardFile[]
   activity: Record<string, Activity[]>
 }
@@ -82,10 +113,17 @@ export type SwarmEvent =
   | { type: 'agent'; agent: BoardAgent }
   | { type: 'message'; message: BoardMessage }
   | { type: 'file'; file: BoardFile }
+  | { type: 'task'; task: BoardTask }
   | { type: 'activity'; agent: string; what: string; text: string; ts: number }
 
 export const api = {
-  profiles: (host?: string) => invoke<Profile[]>('profiles', { host: host || null }),
+  /** A computer's profiles, with which servers answer. SSH asks for a password only with `ask` (a button pressed). */
+  machineStatus: (host: string, ask = false) => invoke<Profile[]>('machine_status', { host: host || null, ask }),
+  modelServer: (host: string, profile: string, action: 'start' | 'stop' | 'status') => invoke<string>('model_server', { host: host || null, profile, action }),
+  savedSessions: (host: string) => invoke<Saved[]>('saved_sessions', { host: host || null }),
+  savedSession: (host: string, id: string) => invoke<any[]>('saved_session', { host: host || null, id }),
+  /** Whether a folder is there; with `make`, it's made first. */
+  folder: (host: string, path: string, make = false) => invoke<boolean>('folder', { host: host || null, path, make }),
   startSession: (a: { cwd: string; profile: string; mode?: string; host?: string; resume?: string }) =>
     invoke<string>('start_session', { cwd: a.cwd, profile: a.profile, mode: a.mode ?? null, host: a.host || null, resume: a.resume ?? null }),
   send: (session: string, message: Record<string, unknown>) => invoke<void>('send', { session, message }),
@@ -95,8 +133,18 @@ export const api = {
   swarmState: () => invoke<BoardSnapshot | null>('swarm_state'),
   swarmPost: (to: string, text: string) => invoke<void>('swarm_post', { to, text }),
   swarmFile: (name: string) => invoke<string>('swarm_file', { name }),
+  /** The address a session's files load under in the preview: a conversation's id, `swarm:NAME`, or `board`. */
+  previewAddress: (session: string) => invoke<string>('preview_address', { session }),
+  /** Ask the desktop to blur what's behind the window; says whether it does. */
+  glass: (on: boolean, radius: number) => invoke<boolean>('glass', { on, radius }),
+  /** Whether the desktop is set to dark; null where it can't be asked. */
+  desktopDark: () => invoke<boolean | null>('desktop_dark'),
+  notify: (title: string, body: string) => invoke<void>('notify', { title, body }),
+  openLink: (url: string) => invoke<void>('open_link', { url }),
+  about: () => invoke<{ version: string; betty: string; betty_version: string | null; config: string }>('about'),
   loadConfig: <T>(name: string) => invoke<T | null>('load_config', { name }),
   saveConfig: (name: string, value: unknown) => invoke<void>('save_config', { name, value }),
+  quit: () => invoke<void>('quit', { code: 0 }),
   home: () => invoke<string>('home'),
 }
 

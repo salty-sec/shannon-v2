@@ -65,8 +65,29 @@ pub struct Message {
     pub from: String,
     pub to: String,
     pub text: String,
-    /// message, system (the board's own notes on agents' health), question, answer
+    /// message, system (the board's own notes on agents' health), question, answer, task (a piece of work given out,
+    /// or word that one is done or blocked)
     pub kind: String,
+    /// The task a `task` message is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<u64>,
+}
+
+/// One piece of work on the team's shared list.
+#[derive(Clone, Debug, Serialize)]
+pub struct Task {
+    pub id: u64,
+    pub title: String,
+    pub detail: String,
+    /// Who does it, and who gave it.
+    pub owner: String,
+    pub by: String,
+    /// todo, doing, done, blocked
+    pub status: String,
+    /// What its owner last said about it.
+    pub note: String,
+    pub ts: f64,
+    pub updated: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -88,6 +109,7 @@ struct Inner {
     agents: BTreeMap<String, AgentInfo>,
     keys: HashMap<String, String>,
     messages: Vec<Message>,
+    tasks: Vec<Task>,
     files: BTreeMap<String, FileEntry>,
     activity: HashMap<String, VecDeque<Activity>>,
 }
@@ -163,6 +185,17 @@ impl Board {
 
     /// Post a message; it goes to the app, and to the swarm runner for delivery.
     pub fn post(&self, from: &str, to: &str, text: &str, kind: &str) -> Message {
+        self.post_about(from, to, text, kind, None)
+    }
+
+    fn post_about(
+        &self,
+        from: &str,
+        to: &str,
+        text: &str,
+        kind: &str,
+        task: Option<u64>,
+    ) -> Message {
         let mut g = self.inner.lock().unwrap();
         let m = Message {
             id: g.next_id,
@@ -171,6 +204,7 @@ impl Board {
             to: to.into(),
             text: text.chars().take(MAX_TEXT).collect(),
             kind: kind.into(),
+            task,
         };
         g.next_id += 1;
         g.messages.push(m.clone());
@@ -180,12 +214,82 @@ impl Board {
         m
     }
 
+    /// Give an agent a piece of work: it goes on the shared list, and to the agent as a message (unless it's giving
+    /// the piece to itself, which it is already doing).
+    fn assign(&self, by: &str, owner: &str, title: &str, detail: &str) -> Task {
+        let own = by == owner;
+        let task = {
+            let mut g = self.inner.lock().unwrap();
+            let t = Task {
+                id: g.tasks.last().map_or(1, |t| t.id + 1),
+                title: title.chars().take(160).collect(),
+                detail: detail.chars().take(MAX_TEXT).collect(),
+                owner: owner.into(),
+                by: by.into(),
+                status: if own { "doing" } else { "todo" }.into(),
+                note: String::new(),
+                ts: now(),
+                updated: now(),
+            };
+            g.tasks.push(t.clone());
+            t
+        };
+        self.emit(json!({"type": "task", "task": task}));
+        if !own {
+            let id = task.id;
+            let mut text = format!("Task {id}: {}", task.title);
+            if !task.detail.trim().is_empty() {
+                text.push_str(&format!("\n\n{}", task.detail));
+            }
+            self.post_about(by, owner, &text, "task", Some(id));
+        }
+        task
+    }
+
+    /// Move a task on, and tell the app. None when there is no such task.
+    pub fn move_task(&self, id: u64, status: &str, note: Option<&str>) -> Option<Task> {
+        let mut g = self.inner.lock().unwrap();
+        let t = g.tasks.iter_mut().find(|t| t.id == id)?;
+        t.status = status.into();
+        if let Some(n) = note {
+            t.note = n.chars().take(4000).collect();
+        }
+        t.updated = now();
+        let t = t.clone();
+        drop(g);
+        self.emit(json!({"type": "task", "task": t}));
+        Some(t)
+    }
+
+    pub fn task(&self, id: u64) -> Option<Task> {
+        self.inner
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .cloned()
+    }
+
+    /// The tasks an agent has that aren't finished.
+    pub fn open_tasks(&self, owner: &str) -> Vec<Task> {
+        self.inner
+            .lock()
+            .unwrap()
+            .tasks
+            .iter()
+            .filter(|t| t.owner == owner && t.status != "done")
+            .cloned()
+            .collect()
+    }
+
     /// Everything, for an app window that opens while the swarm runs.
     pub fn snapshot(&self) -> Value {
         let g = self.inner.lock().unwrap();
         json!({
             "agents": g.agents.values().collect::<Vec<_>>(),
             "messages": g.messages,
+            "tasks": g.tasks,
             "files": g.files.iter().map(|(n, f)| json!({"name": n, "by": f.by, "ts": f.ts, "size": f.content.len()})).collect::<Vec<_>>(),
             "activity": g.activity.iter().map(|(a, feed)| (a.clone(), feed.iter().collect::<Vec<_>>())).collect::<BTreeMap<_, _>>(),
         })
@@ -276,6 +380,118 @@ impl Board {
                 }
                 let m = self.post(agent, &to, &text, "message");
                 (format!("Posted message {} to {to}.", m.id), false)
+            }
+            "board_assign" => {
+                let (to, title) = (s("to").trim().to_string(), s("title").trim().to_string());
+                if title.is_empty() {
+                    return ("Give the task a short title.".into(), true);
+                }
+                let known: Vec<String> =
+                    self.inner.lock().unwrap().agents.keys().cloned().collect();
+                if !known.contains(&to) {
+                    return (
+                        format!(
+                            "No agent called {to:?}. Give the task to one of: {}.",
+                            known.join(", ")
+                        ),
+                        true,
+                    );
+                }
+                let t = self.assign(agent, &to, &title, &s("detail"));
+                (
+                    if to == agent {
+                        format!("Task {} is on the list, and it's yours.", t.id)
+                    } else {
+                        format!("Task {} is on the list, and {to} has it.", t.id)
+                    },
+                    false,
+                )
+            }
+            "board_task" => {
+                // A number, or a number in quotes, as some models write it.
+                let id = args.get("id").and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str()?.trim().trim_start_matches('#').parse().ok())
+                });
+                let (status, note) = (s("status"), s("note"));
+                let Some(t) = id.and_then(|id| self.task(id)) else {
+                    return (
+                        "There is no task with that number (see board_tasks).".into(),
+                        true,
+                    );
+                };
+                let status = match status.as_str() {
+                    "todo" | "doing" | "done" | "blocked" => status,
+                    "in_progress" => "doing".into(),
+                    _ => {
+                        return (
+                            "`status` is one of: doing, done, blocked, todo.".into(),
+                            true,
+                        );
+                    }
+                };
+                if status == "blocked" && note.trim().is_empty() {
+                    return ("Say in `note` what is in the way.".into(), true);
+                }
+                let note = (!note.trim().is_empty()).then_some(note.trim());
+                self.move_task(t.id, &status, note);
+                // Finished, or stuck: whoever gave it (or has it, when someone else moved it) hears.
+                if status == "done" || status == "blocked" {
+                    let hears = if t.by != agent { &t.by } else { &t.owner };
+                    if hears != agent {
+                        self.post_about(
+                            agent,
+                            hears,
+                            &format!(
+                                "Task {} ({}) is {status}{}",
+                                t.id,
+                                t.title,
+                                note.map_or(".".to_string(), |n| format!(":\n{n}"))
+                            ),
+                            "task",
+                            Some(t.id),
+                        );
+                        return (
+                            format!("Task {} is {status}, and {hears} knows.", t.id),
+                            false,
+                        );
+                    }
+                }
+                (format!("Task {} is {status}.", t.id), false)
+            }
+            "board_tasks" => {
+                let g = self.inner.lock().unwrap();
+                if g.tasks.is_empty() {
+                    return ("No tasks yet.".into(), false);
+                }
+                let lines: Vec<String> = g
+                    .tasks
+                    .iter()
+                    .map(|t| {
+                        let down = g.agents.get(&t.owner).is_some_and(|a| {
+                            t.status != "done"
+                                && ["down", "stalled", "error"].contains(&a.status.as_str())
+                        });
+                        format!(
+                            "- {} [{}] {} ({}{}){}",
+                            t.id,
+                            t.status,
+                            t.title,
+                            t.owner,
+                            if down {
+                                format!(", who is {}", g.agents[&t.owner].status)
+                            } else {
+                                String::new()
+                            },
+                            if t.note.is_empty() {
+                                String::new()
+                            } else {
+                                format!(": {}", t.note.chars().take(300).collect::<String>())
+                            }
+                        )
+                    })
+                    .collect();
+                (lines.join("\n"), false)
             }
             "board_read" => {
                 let since = args.get("since").and_then(Value::as_u64).unwrap_or(0);
@@ -437,8 +653,14 @@ fn short(n: u64) -> String {
 fn tools() -> Value {
     let ro = json!({"readOnlyHint": true});
     json!([
-        {"name": "board_post", "description": "Post a message on the board. `to` is an agent's name (see board_agents), \"all\" for every agent, or \"person\" for the person watching. Keep it short and concrete; put long content in a file (board_put_file) and name the file.",
+        {"name": "board_post", "description": "Post a message on the board, for anything that isn't a task (see board_assign and board_task). `to` is an agent's name (see board_agents), \"all\" for every agent, or \"person\" for the person watching. Keep it short and concrete; put long content in a file (board_put_file) and name the file.",
          "inputSchema": {"type": "object", "properties": {"to": {"type": "string", "description": "An agent's name, \"all\", or \"person\"."}, "text": {"type": "string", "description": "The message."}}, "required": ["to", "text"]}},
+        {"name": "board_assign", "description": "Give an agent (or yourself) one piece of work. It goes on the team's shared task list, and the agent is woken with it.",
+         "inputSchema": {"type": "object", "properties": {"to": {"type": "string", "description": "The agent's name."}, "title": {"type": "string", "description": "The piece in a few words."}, "detail": {"type": "string", "description": "Everything they need: what to make, file names, names and signatures other pieces will call, how to check it."}}, "required": ["to", "title"]}},
+        {"name": "board_task", "description": "Move a task on the shared list: doing, done or blocked, with a short note. `done` and `blocked` also tell whoever gave you the task, so there is no need to post as well.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "The task's number."}, "status": {"type": "string", "enum": ["doing", "done", "blocked"]}, "note": {"type": "string", "description": "For done: what you made, the board files, how you checked it. For blocked: what is in the way."}}, "required": ["id", "status"]}},
+        {"name": "board_tasks", "description": "The team's shared task list: each task's number, status, owner and last note.",
+         "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
         {"name": "board_read", "description": "Read the board's recent messages: those sent to you or to everyone, and those you sent, oldest first. `since` (a message id) returns only newer ones.",
          "inputSchema": {"type": "object", "properties": {"since": {"type": "integer"}, "limit": {"type": "integer", "description": "At most this many (default 30)."}}}, "annotations": ro},
         {"name": "board_agents", "description": "List the agents on the board and how each is doing: role, machine, model, status (idle, working, stalled, down or error), how full its context is, and when it was last heard from.",
@@ -542,4 +764,121 @@ pub async fn serve(board: Arc<Board>) -> Result<(u16, tokio::sync::oneshot::Send
             .await;
     });
     Ok((port, stop))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn board() -> (Arc<Board>, mpsc::UnboundedReceiver<Message>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let b = Board::new(Arc::new(|_: &str, _: Value| {}), tx);
+        for (name, role) in [("lead", "coordinator"), ("one", "worker")] {
+            b.add_agent(
+                AgentInfo {
+                    name: name.into(),
+                    role: role.into(),
+                    status: "idle".into(),
+                    ..Default::default()
+                },
+                format!("key-{name}"),
+            );
+        }
+        (b, rx)
+    }
+
+    #[test]
+    fn a_task_goes_out_and_comes_back() {
+        let (b, mut rx) = board();
+        let (said, bad) = b.call(
+            "lead",
+            "board_assign",
+            &json!({"to": "one", "title": "Write units.py", "detail": "convert(v, a, b)"}),
+        );
+        assert!(!bad, "{said}");
+        let m = rx.try_recv().unwrap();
+        assert_eq!(
+            (m.to.as_str(), m.kind.as_str(), m.task),
+            ("one", "task", Some(1))
+        );
+        assert!(
+            m.text.starts_with("Task 1: Write units.py") && m.text.contains("convert(v, a, b)")
+        );
+        assert_eq!(b.task(1).unwrap().status, "todo");
+
+        let (said, bad) = b.call(
+            "one",
+            "board_task",
+            &json!({"id": "1", "status": "done", "note": "units.py is on the board; 9 tests pass"}),
+        );
+        assert!(!bad, "{said}");
+        let m = rx.try_recv().unwrap();
+        assert_eq!((m.from.as_str(), m.to.as_str()), ("one", "lead"));
+        assert!(m.text.contains("9 tests pass"));
+        assert!(b.open_tasks("one").is_empty());
+        assert!(
+            b.call("lead", "board_tasks", &json!({}))
+                .0
+                .contains("1 [done] Write units.py (one)")
+        );
+    }
+
+    #[test]
+    fn a_task_for_oneself_wakes_nobody() {
+        let (b, mut rx) = board();
+        assert!(
+            !b.call(
+                "lead",
+                "board_assign",
+                &json!({"to": "lead", "title": "Put it together"})
+            )
+            .1
+        );
+        assert_eq!(b.task(1).unwrap().status, "doing");
+        assert!(
+            !b.call("lead", "board_task", &json!({"id": 1, "status": "done"}))
+                .1
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn mistakes_are_explained() {
+        let (b, _rx) = board();
+        assert!(
+            b.call(
+                "lead",
+                "board_assign",
+                &json!({"to": "nobody", "title": "x"})
+            )
+            .0
+            .contains("lead, one")
+        );
+        assert!(
+            b.call("one", "board_task", &json!({"id": 9, "status": "done"}))
+                .1
+        );
+        b.call("lead", "board_assign", &json!({"to": "one", "title": "x"}));
+        assert!(
+            b.call("one", "board_task", &json!({"id": 1, "status": "blocked"}))
+                .0
+                .contains("in the way")
+        );
+        assert!(
+            b.call("one", "board_task", &json!({"id": 1, "status": "finished"}))
+                .1
+        );
+    }
+
+    #[test]
+    fn a_down_owner_shows_on_the_list() {
+        let (b, _rx) = board();
+        b.call("lead", "board_assign", &json!({"to": "one", "title": "x"}));
+        b.update("one", |a| a.status = "down".into());
+        assert!(
+            b.call("lead", "board_tasks", &json!({}))
+                .0
+                .contains("(one, who is down)")
+        );
+    }
 }

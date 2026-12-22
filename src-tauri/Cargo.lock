@@ -2922,7 +2922,10 @@ name = "shannon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cairo-rs",
  "dirs",
+ "gdkwayland-sys",
+ "gtk",
  "serde",
  "serde_json",
  "tauri",
@@ -2930,6 +2933,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tokio",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]
