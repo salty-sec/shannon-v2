@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import xml.etree.ElementTree as ET
 
 SHANNON, APK, PICTURES = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
 HERE = pathlib.Path(__file__).resolve().parent
@@ -42,23 +41,51 @@ def picture(name):
     print("picture:", name, time.strftime("%X"), flush=True)
 
 
+class ScreenReader:
+    """ScreenReader.java on the phone: connected all along, like the screen reader it stands in for."""
+
+    def __init__(self):
+        sdk = pathlib.Path(os.environ["ANDROID_HOME"])
+
+        def newest(folder):
+            return max((sdk / folder).glob("*"), key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)])
+
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run(["javac", "--release", "11", "-cp", newest("platforms") / "android.jar", "-d", out, HERE / "ScreenReader.java"], check=True)
+            subprocess.run([newest("build-tools") / "d8", "--min-api", "30", "--output", f"{out}/reader.jar", *pathlib.Path(out).glob("*.class")], check=True)
+            adb("push", f"{out}/reader.jar", "/data/local/tmp/reader.jar")
+        run = "CLASSPATH=/data/local/tmp/reader.jar:/system/framework/uiautomator.jar exec app_process /system/bin ScreenReader"
+        self.program = subprocess.Popen(["adb", "shell", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        said = []
+        for line in self.program.stdout:
+            said.append(line)
+            if line.strip() == "READY":
+                return
+        raise SystemExit("The screen reader didn't start:\n" + "".join(said))
+
+    def look(self):
+        """What is on the screen: (words, middle x, middle y, class)."""
+        self.program.stdin.write("\n")
+        self.program.stdin.flush()
+        found = []
+        for line in self.program.stdout:
+            if line.strip() == "END":
+                return found
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) == 3:
+                x1, y1, x2, y2 = map(int, parts[1].split())
+                if x2 > x1 and y2 > y1:
+                    found.append((parts[2], (x1 + x2) // 2, (y1 + y2) // 2, parts[0]))
+        raise SystemExit("The screen reader stopped.")
+
+
+reader = None
+
+
 def nodes():
-    """What is on the screen: (words, middle x, middle y, class)."""
-    for _ in range(8):
-        # While something moves on the screen this can give up; the next try usually works.
-        out = shell("uiautomator dump /sdcard/view.xml >/dev/null 2>&1 && cat /sdcard/view.xml", check=False)
-        if out.startswith("<?xml"):
-            break
-        time.sleep(0.5)
-    else:
-        return []
-    found = []
-    for n in ET.fromstring(out).iter("node"):
-        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds")))
-        words = n.get("text") or n.get("content-desc") or n.get("hint") or ""
-        if words and x2 > x1 and y2 > y1:
-            found.append((words, (x1 + x2) // 2, (y1 + y2) // 2, n.get("class")))
-    return found
+    global reader
+    reader = reader or ScreenReader()
+    return reader.look()
 
 
 def find(words, seconds=30, kind=None):
@@ -235,6 +262,22 @@ def tour(code):
     tap("Swarm")
     picture("15-swarm-dark")
     shell("cmd uimode night no")
+
+    # With a screen reader on, Android's web view can leave out what appeared last, such as a question, about every other
+    # time. The app works around it (Say in src/phone/parts.tsx), so ask a few more times.
+    for n in range(int(os.environ.get("TOUR_QUESTIONS", "4"))):
+        tap("Sessions")
+        tap("New conversation")
+        find("Gemma 4 27B")
+        write("What should it do?", f"Question {n + 1}")
+        hide_keyboard()
+        tap("Start in troc-fitness")
+        find("Allow for this session", 40)
+        tap("Allow", kind="Button")
+        find("14 tests pass", 60)
+        find("Review 2 files", 5)
+        print("a question found:", n + 1, flush=True)
+        back()
 
     print("The tour is done.")
 

@@ -86,7 +86,7 @@ cd src-tauri && cargo clippy --all-targets && cargo fmt --check && cargo test
 
 `cargo test` includes the phone link from a phone's side (`tests/link.rs`), with the stand-in Betty, which needs Python
 3.11 or newer. With an emulator or a phone on USB, `dev/emulator_tour.py` installs the phone app and walks through its
-screens. CI runs all of this on every pull request.
+screens as a screen reader finds them. CI runs all of this on every pull request.
 
 ## Running a swarm without the window
 

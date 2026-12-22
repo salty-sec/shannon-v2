@@ -1,5 +1,5 @@
 // The small pieces the phone's screens share: icons, the top bar, words for times and sizes.
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 // Line icons in a 16-unit box, from the Quiet design.
 const ICONS = {
@@ -60,6 +60,27 @@ export function Top({ title, sub, back, children }: { title: string; sub?: React
       </div>
       {children}
     </header>
+  )
+}
+
+/**
+ * Says, to a screen reader, what has just changed on the screen. `about` is what the words are about, so that the same
+ * words about something new are said again.
+ *
+ * The short wait is needed. While much changes at once, Android's web view can leave the last change out of what a
+ * screen reader finds, a question and its buttons for example, until something else changes. This is that something
+ * else, once the rest has settled. `dev/emulator_tour.py` checks it.
+ */
+export function Say({ text, about }: { text: string; about?: string | number }) {
+  const [said, setSaid] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setSaid((before) => (before === text && text ? text + '\u00a0' : text)), 700)
+    return () => clearTimeout(t)
+  }, [text, about])
+  return (
+    <div className="said" role="status">
+      {said}
+    </div>
   )
 }
 

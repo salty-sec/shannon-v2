@@ -137,7 +137,11 @@ jobs:
         run: |
           mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$tools/sdkmanager" emulator platform-tools "$IMAGE" < /dev/null | grep -v '%' || true
+          # The image is large, and the download is sometimes cut off.
+          for _ in 1 2 3; do
+            "$tools/sdkmanager" emulator platform-tools "$IMAGE" < /dev/null | grep -v '%' || true
+            [ -e "$ANDROID_HOME/${IMAGE//;//}/system.img" ] && break
+          done
           echo no | "$tools/avdmanager" create avd --name pixel9a --package "$IMAGE" --device pixel_6
           printf 'hw.lcd.width=720\nhw.lcd.height=1616\nhw.lcd.density=280\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/pixel9a.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -accel-check

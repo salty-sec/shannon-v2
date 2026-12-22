@@ -2,7 +2,7 @@
 // settings, on four tabs. Screens are addresses (#/session/…), so Android's back gesture works on them.
 import { useEffect, useState } from 'react'
 import { home, phone, onSaved } from './link'
-import { Icon, go, swap } from './parts'
+import { Icon, Say, go, plural, swap } from './parts'
 import { Files, type Saves } from './Files'
 import { Pair } from './Pair'
 import { NewTalk, Sessions } from './Sessions'
@@ -77,6 +77,7 @@ export default function App() {
   const waiting = Object.values(h.known.sessions).filter((s) => s.waiting).length
   return (
     <div className="phone">
+      <Say {...news(h.known, screen, id, part)} />
       {offline && (
         <button className="offline" onClick={() => phone.retry()}>
           <span className="grow" role="status">
@@ -111,4 +112,29 @@ export default function App() {
       )}
     </div>
   )
+}
+
+/** What a screen reader says as the screen in front of the person changes by itself. */
+function news(known: ReturnType<typeof useHome>['known'], screen: string, id: string, part: string): { text: string; about?: string | number } {
+  if (screen === 'session' && !part) {
+    const s = known.sessions[id]
+    if (!s || s.ended) return { text: '' }
+    if (s.waiting) return { text: `Needs your answer: ${s.waiting.text}`, about: s.waiting.id }
+    return { text: s.busy ? 'Betty is working.' : s.last ? 'Betty is ready for more.' : '' }
+  }
+  if (screen === 'swarm' && id) {
+    const a = known.swarm.agents[id]
+    return { text: a ? `${id} is ${a.status}.` : '' }
+  }
+  if (screen === 'swarm') {
+    const m = known.swarm.messages.at(-1)
+    if (!m || m.from === 'person') return { text: '' }
+    return { text: `${m.from} to ${m.to === 'person' ? 'you' : m.to}: ${m.text.length > 140 ? m.text.slice(0, 140) + '…' : m.text}`, about: m.id }
+  }
+  if (screen === 'files') {
+    const n = known.files.length
+    return { text: n ? `${plural(n, 'file')} from your agents.` : '' }
+  }
+  const n = Object.values(known.sessions).filter((s) => s.waiting).length
+  return { text: screen === '' && n ? `${plural(n, 'conversation')} waiting for you.` : '' }
 }
