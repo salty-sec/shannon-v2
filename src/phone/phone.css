@@ -215,6 +215,8 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; overflow-wrap: anyw
 .pair ol { padding-left: 1.3em; color: var(--dim); font-size: .9375rem; display: grid; gap: 6px; }
 .pair ol b { color: var(--text); font-weight: 600; }
 .pair > * { flex: none; }
+/* Shown in capitals, and left as typed: changing the text while someone types trips up Android's keyboards. */
+.code { text-transform: uppercase; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::after { transition: none !important; }

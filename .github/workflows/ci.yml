@@ -117,7 +117,8 @@ jobs:
     needs: [check, apk]
     runs-on: ubuntu-latest
     env:
-      # What a Pixel 9a runs, and its screen.
+      # What a Pixel 9a runs. Its screen below is the Pixel's in points (411 by 923) at two thirds of its pixels, which
+      # is far quicker to draw without a graphics card.
       IMAGE: system-images;android-36;google_apis;x86_64
       ANDROID_AVD_HOME: /home/runner/avd
     steps:
@@ -138,7 +139,8 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" emulator platform-tools "$IMAGE" < /dev/null | grep -v '%' || true
           echo no | "$tools/avdmanager" create avd --name pixel9a --package "$IMAGE" --device pixel_6
-          printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/pixel9a.avd/config.ini"
+          printf 'hw.lcd.width=720\nhw.lcd.height=1616\nhw.lcd.density=280\nhw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\nhw.ramSize=4096\n' >> "$ANDROID_AVD_HOME/pixel9a.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
           nohup "$ANDROID_HOME/emulator/emulator" -avd pixel9a -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics > emulator.log 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
           # It goes on settling in for a while after it says it has started.
@@ -161,7 +163,7 @@ jobs:
         run: |
           command -v convert > /dev/null || sudo apt-get install -y --no-install-recommends imagemagick > /dev/null
           for f in pictures/*.png; do
-            convert "$f" -resize 720x -quality 82 small.webp
+            convert "$f" -quality 85 small.webp
             echo "PICTURE $(basename "$f" .png)"; base64 -w 16000 small.webp; echo "END"
           done
       - uses: actions/upload-artifact@v4

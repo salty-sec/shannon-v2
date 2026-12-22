@@ -42,7 +42,7 @@ export function Pair({ why, onPaired }: { why: string; onPaired: (s: LinkStatus)
       </label>
       <label>
         Pairing code
-        <input className="field mono" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ABCD-2345" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} />
+        <input className="field mono code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD-2345" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} />
       </label>
       {error && (
         <p className="notice bad" role="alert">

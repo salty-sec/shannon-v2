@@ -39,7 +39,7 @@ def picture(name):
     time.sleep(0.6)
     PICTURES.mkdir(parents=True, exist_ok=True)
     (PICTURES / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", text=False))
-    print("picture:", name, flush=True)
+    print("picture:", name, time.strftime("%X"), flush=True)
 
 
 def nodes():
@@ -88,8 +88,17 @@ def tap(words, seconds=30, kind=None):
 
 def write(words, text):
     tap(words)
-    shell("input text '" + text.replace(" ", "%s") + "'")
-    time.sleep(0.5)
+    keys = text.replace(" ", "%s")
+    shell(f"input text '{keys}'")
+    # A slow emulator can lose keys that come this fast: look, and type it again one by one if it did.
+    for _ in range(3):
+        time.sleep(1)
+        seen = [n[0].lower() for n in nodes()]
+        if text.lower() in seen:
+            return
+        print("typing again:", text, flush=True)
+        shell("input keycombination 113 29; input keyevent 67")
+        shell("; sleep 0.1; ".join(f"input text '{'%s' if c == ' ' else c}'" for c in text))
 
 
 def back():
