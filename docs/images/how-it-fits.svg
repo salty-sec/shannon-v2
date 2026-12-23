@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" font-family="'Noto Sans','Segoe UI',system-ui,-apple-system,sans-serif" text-anchor="middle">
+<!-- How Shannon, Betty and the model servers fit together, for the README. Written by hand. -->
+<defs>
+  <radialGradient id="a" cx=".3" cy=".1" r=".7"><stop stop-color="#0f5a62" stop-opacity=".55"/><stop offset="1" stop-color="#0f5a62" stop-opacity="0"/></radialGradient>
+  <radialGradient id="b" cx=".95" cy=".1" r=".7"><stop stop-color="#3b3a7a" stop-opacity=".6"/><stop offset="1" stop-color="#3b3a7a" stop-opacity="0"/></radialGradient>
+  <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8fa3b0"/></marker>
+</defs>
+<rect x="1" y="1" width="1198" height="478" rx="18" fill="#14161b"/>
+<rect x="1" y="1" width="1198" height="478" rx="18" fill="url(#a)"/>
+<rect x="1" y="1" width="1198" height="478" rx="18" fill="url(#b)" stroke="#ffffff" stroke-opacity=".12" stroke-width="2"/>
+
+<g fill="none" stroke="#ffffff" stroke-opacity=".22" stroke-width="2">
+  <rect x="616" y="30" width="554" height="200" rx="16" fill="#ffffff" fill-opacity=".03"/>
+  <rect x="616" y="250" width="554" height="200" rx="16" fill="#ffffff" fill-opacity=".03" stroke-dasharray="7 7"/>
+</g>
+<g fill="#a9b6c0" font-size="21" text-anchor="start"><text x="638" y="63">Your computer</text><text x="638" y="283">Another of your computers, if you like</text></g>
+
+<g fill="none" stroke="#8fa3b0" stroke-width="2.5" marker-end="url(#tip)">
+  <path d="M200 135H282"/>
+  <path d="M200 345h45q20 0 20-20v-65q0-20 17-20" stroke-dasharray="7 6"/>
+  <path d="M528 185H572q18 0 18-18v-4q0-18 18-18H634"/>
+  <path d="M528 235H572q18 0 18 18v94q0 18 18 18H634"/>
+  <path d="M880 145H912"/>
+  <path d="M880 365H912"/>
+</g>
+
+<g stroke-width="2.5">
+  <rect x="30" y="95" width="170" height="80" rx="40" fill="#1d2229" stroke="#8fa3b0"/>
+  <rect x="30" y="305" width="170" height="80" rx="40" fill="#1d2229" stroke="#8fa3b0" stroke-dasharray="7 6"/>
+  <rect x="288" y="130" width="240" height="160" rx="16" fill="#12323a" stroke="#5fd0e6"/>
+  <g fill="#33251a" stroke="#dd8449"><rect x="640" y="85" width="240" height="120" rx="14"/><rect x="640" y="305" width="240" height="120" rx="14"/></g>
+  <g fill="#242340" stroke="#9a94e8"><rect x="918" y="85" width="230" height="120" rx="14"/><rect x="918" y="305" width="230" height="120" rx="14"/></g>
+</g>
+
+<g fill="#f0f4f7" font-size="27" font-weight="700">
+  <text x="115" y="144">You</text><text x="115" y="353" font-size="24">Your phone</text>
+  <text x="408" y="192" font-size="32">Shannon</text>
+  <text x="760" y="132">Betty</text><text x="760" y="352">Betty</text>
+  <text x="1033" y="132">Your model</text><text x="1033" y="352">Its own model</text>
+</g>
+<g fill="#c3ced6" font-size="21">
+  <text x="408" y="226">the window: you</text><text x="408" y="254">watch and decide</text>
+  <text x="760" y="162">runs the agent</text><text x="760" y="188">and asks you first</text>
+  <text x="760" y="382">does the same,</text><text x="760" y="408">with the files there</text>
+  <text x="1033" y="162">llama.cpp, Ollama,</text><text x="1033" y="188">vLLM and others</text>
+  <text x="1033" y="382">in a model server</text><text x="1033" y="408">of its own</text>
+</g>
+<g fill="#a9b6c0" font-size="20"><text x="115" y="416">over your own</text><text x="115" y="441">network or VPN</text><text x="556" y="330" text-anchor="end">over SSH</text></g>
+</svg>
