@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { forget } from '../voice'
 import { api, type VoiceConfig } from '../api'
 import { PALETTES } from '../appearance'
-import { look, profileHint, useMachines, worthShowing } from '../machines'
+import { awake, look, profileHint, useMachines, worthShowing } from '../machines'
 import { change, changeLook, settings, type Glass, type Settings as All } from '../settings'
 import { chime } from '../sound'
 import { onEscape, openGuide, say, saying, ui } from '../ui'
@@ -93,6 +93,7 @@ function Appearance({ s }: { s: All }) {
 
 function Computers({ s }: { s: All }) {
   const status = useMachines(10_000)
+  const kept = awake.use()
   const [name, setName] = useState('')
   const [host, setHost] = useState('')
   const add = () => {
@@ -107,6 +108,7 @@ function Computers({ s }: { s: All }) {
   return (
     <>
       <p className="set-intro">Conversations and swarm agents can work on any of these. Shannon reaches the others over SSH, and each needs Betty installed. A model that says how it starts can be started from here, by you or by a swarm that needs it. <button className="link" onClick={() => openGuide('servers')}>How that works</button></p>
+      <Row name="Keep them awake while agents work" what="None goes to sleep by itself in the middle of it. Closing the lid still puts a laptop to sleep."><Switch label="Keep computers awake while agents work" on={s.awake} onChange={(awake) => change({ awake })} /></Row>
       {s.machines.map((m, i) => {
         const st = status[m.host]
         const profiles = worthShowing(st?.profiles ?? [])
@@ -121,6 +123,8 @@ function Computers({ s }: { s: All }) {
               {m.host && <button className="icon-btn" aria-label={`Remove ${m.name}`} title="Take it off the list" onClick={() => change({ machines: s.machines.filter((_, j) => j !== i) })}><IconX size={14} /></button>}
             </div>
             {(st?.state === 'away' || st?.state === 'signed-out') && <p className="set-error">{st.state === 'signed-out' ? 'It needs you to sign in.' : st.error}</p>}
+            {kept[m.host]?.on && <p className="set-error plain">Kept awake: an agent is at work.</p>}
+            {kept[m.host]?.why && <p className="set-error">It can’t be kept awake while an agent works: {kept[m.host].why}.</p>}
             {profiles.map((p) => (
               <div key={p.name} className="set-model"><i className={`dot ${p.up ? 'working still' : p.up === false ? 'down' : ''}`} /><span><b>{p.display ?? p.name}</b><small>{profileHint(p)}</small></span><code title={p.source}>{p.base_url}</code><ServerSwitch host={m.host} p={p} /><ServerTrouble host={m.host} p={p} /></div>
             ))}

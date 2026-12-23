@@ -33,6 +33,8 @@ export interface Settings {
   you: string
   voice: VoiceConfig
   machines: Machine[]
+  /** Computers don't go to sleep by themselves while an agent works. */
+  awake: boolean
   /** The model's thinking in a conversation: open while it streams, always folded, or left out. */
   thinking: 'live' | 'folded' | 'hidden'
   companion: Companion | 'none'
@@ -48,6 +50,7 @@ const DEFAULTS: Settings = {
   you: '',
   voice: { url: '', start: '', stop: '', model: '' },
   machines: [{ name: 'This computer', host: '' }],
+  awake: true,
   thinking: 'live',
   companion: 'snail',
   notify: true,

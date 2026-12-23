@@ -9,7 +9,7 @@ working with. Woken as the coordinator of a swarm, it tells the person, on the b
 says "for NAME: ...", it gives NAME that task, and when it says "fetch FILE", it saves that board file in its folder.
 Woken with a task as a worker, it marks it done, first putting FILE on the board if the task is "hand over FILE", or
 sending it to the person's phone if it is "send FILE". Told to
-"crash once" it does, partway through its reply; to "hang once", it says nothing any more; to "lose Betty once", it ends
+"crash once" it does, partway through its reply; to "break off once", it reports an error there and is well again; to "hang once", it says nothing any more; to "lose Betty once", it ends
 the Betty that asked (one on the other computer); to "unplug once" or "lock once", it takes the other computer off the
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
 it does the task. POSTed a recording, it says how long it is and whether there was sound in it.
@@ -73,9 +73,10 @@ def think(body):
 
 
 def mishap(body):
-    """What is to go wrong with this request, the first time it is asked: crash, hang, lose, unplug, lock or None."""
+    """What is to go wrong with this request, the first time it is asked: crash, break, hang, lose, unplug, lock
+    or None."""
     asked = [m for m in body["messages"] if m["role"] == "user"][-1:]
-    what = re.search(r"\nTask \d+:[^\n]*\b(crash|hang|lose|unplug|lock)\b[^\n]* once", json.dumps(asked).replace("\\n", "\n"))
+    what = re.search(r"\nTask \d+:[^\n]*\b(crash|break|hang|lose|unplug|lock)\b[^\n]* once", json.dumps(asked).replace("\\n", "\n"))
     home = os.environ.get("SHANNON_TEST")
     if not what or not home or os.path.exists(f"{home}/did-{what[1]}"):
         return None
@@ -117,13 +118,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"text": f"{size / 32000:.0f} seconds of {'talking' if loud else 'quiet'}"})
         body = json.loads(body)
         wrong = mishap(body)
-        if wrong == "crash":
+        if wrong in ("crash", "break"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             self.wfile.write(b'data: {"choices": [{"index": 0, "delta": {"content": "Half a tho"}}]}\n\n')
             self.wfile.flush()
             time.sleep(0.5)
+            if wrong == "break":
+                self.wfile.write(b'data: {"error": {"message": "the graphics card was lost"}}\n\n')
+                self.close_connection = True
+                return
             print("out of memory, as if", flush=True)
             os._exit(1)
         if wrong:

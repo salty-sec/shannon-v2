@@ -176,6 +176,15 @@ export interface VoiceConfig {
   model: string
 }
 
+/** How keeping a computer awake is going. */
+export interface Awake {
+  /** Its SSH destination; empty for this computer. */
+  host: string
+  on: boolean
+  /** Why it can't be kept awake. */
+  why: string
+}
+
 export const api = {
   /** A computer's profiles, with which servers answer. SSH asks for a password only with `ask` (a button pressed). */
   machineStatus: (host: string, ask = false) => invoke<Profile[]>('machine_status', { host: host || null, ask }),
@@ -201,6 +210,8 @@ export const api = {
   swarmFile: (name: string) => invoke<string>('swarm_file', { name }),
   /** Asks where to save it; answers with the place, or null. */
   swarmFileSave: (name: string) => invoke<string | null>('swarm_file_save', { name }),
+  /** The computers kept awake for agents at work, and those that can't be. */
+  awake: () => invoke<Awake[]>('awake'),
   voiceListen: (config: VoiceConfig) => invoke<void>('voice_listen', { config }),
   voiceFinish: (config: VoiceConfig) => invoke<string>('voice_finish', { config }),
   voiceForget: () => invoke<void>('voice_forget'),
@@ -230,6 +241,8 @@ export const onBetty = (f: (session: string, event: BettyEvent) => void): Promis
 export const onSwarm = (f: (event: SwarmEvent) => void): Promise<UnlistenFn> => listen<SwarmEvent>('swarm', (e) => f(e.payload))
 
 export const onSession = (f: (s: Summary) => void): Promise<UnlistenFn> => listen<Summary>('session', (e) => f(e.payload))
+
+export const onAwake = (f: (a: Awake) => void): Promise<UnlistenFn> => listen<Awake>('awake', (e) => f(e.payload))
 
 /** A phone was paired. */
 export const onLink = (f: () => void): Promise<UnlistenFn> => listen('link', () => f())

@@ -93,6 +93,26 @@ Each agent has these tools for the board, on top of all of Betty's own:
 A file on the board opens with a click: text and pages as before, pictures and sound in a small player. **Save…** puts a
 copy wherever you choose on your own computer.
 
+## Computers stay awake while agents work
+
+A desktop puts a computer to sleep when nobody has touched it for a while, and doesn't count a model at work. Sleep in
+the middle of an answer cuts it off, and an agent on another computer loses its connection when either end sleeps.
+
+So while anyone in the team works, Shannon asks every computer of the team, this one included, not to go to sleep by
+itself. Two minutes after the last turn has ended, they may again. The same goes for a conversation outside a swarm,
+with the computer it works on and this one. Only the automatic sleep is held off:
+
+- The screen still goes dark and locks as you have set it.
+- Closing a laptop's lid, choosing Sleep, and an almost empty battery work as always.
+- No setting is changed, and nothing stays behind: when Shannon closes, or its connection to a computer breaks, that
+  computer is back to its own rules within three minutes.
+
+**Settings, Computers and models** shows which computers are being kept awake, and has the switch for it. There is
+nothing to install: Shannon asks through `systemd-inhibit`, which nearly every Linux system has, and needs no password for
+it. It has been tried on KDE Plasma. GNOME is asked in its own way as well (`gnome-session-inhibit`), which hasn't been tried
+on a real GNOME desktop yet. A computer that can't be asked is named in a message, with the reason; then change its own
+setting for automatic sleep before a long piece of work.
+
 ## When an agent goes down
 
 Models crash, computers fall asleep, networks drop. Shannon brings an agent back by itself where it can, with its whole
@@ -105,6 +125,7 @@ about it, and for how long.
 | **Its model server is off** and Shannon can't start it: nobody said how, it doesn't start, or you stopped it. | Looks every 15 seconds whether the server answers. When it does, whoever started it, the agent goes on. |
 | **Its computer can't be reached**: asleep, switched off, or the network is down. | Keeps trying for as long as the swarm runs: every few seconds at first, then every minute. When the computer is back, the agent is started there again with the conversation it had. |
 | **Its Betty ended.** | Starts it again with the same conversation. |
+| **Its answer broke off** with an error, though its model server is there. | Waits a few seconds and has it carry on. A request that the server turned down isn't sent again. |
 | **It stalled**: nothing came from it for a while in the middle of a turn. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
 
 A hiccup that mends itself doesn't disturb the team. When somebody has to go without the agent, the board tells the

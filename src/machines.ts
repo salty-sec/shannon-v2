@@ -2,9 +2,10 @@
 // now and then while something on the screen shows it. These looks never make SSH ask for a password (a computer that
 // needs one shows as signed out, with a button that asks).
 import { useEffect } from 'react'
-import { api, type Profile } from './api'
-import { settings } from './settings'
+import { api, onAwake, type Awake, type Profile } from './api'
+import { machineName, settings } from './settings'
 import { store } from './store'
+import { say } from './ui'
 
 export interface MachineStatus {
   state: 'checking' | 'up' | 'signed-out' | 'away'
@@ -32,6 +33,20 @@ export async function look(host: string, ask = false): Promise<MachineStatus> {
   return machines.get()[host]
 }
 const put = (host: string, s: MachineStatus) => machines.set((all) => ({ ...all, [host]: s }))
+
+/** Which computers are kept awake for agents at work, by SSH destination. */
+export const awake = store<Record<string, Awake>>({})
+
+/** Follow that for as long as the window is open. One that can't be kept awake may cut an agent off, so that is said. */
+export function followAwake(): () => void {
+  const put = (a: Awake) => awake.set((all) => ({ ...all, [a.host]: a }))
+  const off = onAwake((a) => {
+    put(a)
+    if (a.why) say(`${machineName(a.host)} can’t be kept awake, and may go to sleep while an agent works: ${a.why}.`)
+  })
+  void api.awake().then((all) => all.forEach(put)).catch(() => {})
+  return () => void off.then((f) => f())
+}
 
 /** Keep the computers' status fresh while the calling component is on the screen. */
 export function useMachines(every = 20_000): Record<string, MachineStatus> {

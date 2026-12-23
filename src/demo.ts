@@ -162,6 +162,8 @@ export function answer(): (cmd: string, args: any) => Promise<unknown> {
       }
       case 'swarm_state':
         return null
+      case 'awake':
+        return []
       case 'swarm_start':
         swarm = team()
         setTimeout(() => (void conversation('swarm:builder', 'New on the board for you: index.html, converting as you type'), play()), 400)
