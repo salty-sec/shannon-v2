@@ -176,6 +176,68 @@ export interface VoiceConfig {
   model: string
 }
 
+/** An MCP server in a computer's Betty settings. */
+export interface ToolServer {
+  name: string
+  /** Its name in the registry, when it was added from there. */
+  from: string
+  /** It is a service somewhere else, rather than a program that runs on that computer. */
+  online: boolean
+  /** The command that starts it, or the host it is at. */
+  runs: string
+  on: boolean
+  /** The program that starts it isn't installed there. */
+  missing: boolean
+}
+
+/** Something a server from the registry asks for. */
+export interface ToolInput {
+  id: string
+  description: string
+  required: boolean
+  secret: boolean
+  default: string
+  placeholder: string
+  choices: string[]
+  kind: 'text' | 'number' | 'path' | 'switch'
+  /** Several values, one a line. */
+  many: boolean
+}
+
+/** One way to use a server from the registry. */
+export interface ToolWay {
+  number: number
+  online: boolean
+  source: string
+  runs: string
+  needs: string
+  missing: boolean
+  comes_with: string
+  /** Why Betty can't use it; empty when it can. */
+  why_not: string
+  notes: string[]
+  inputs: ToolInput[]
+}
+
+/** A server as the MCP registry describes it (`betty mcp search --json`). */
+export interface ToolEntry {
+  name: string
+  title: string
+  description: string
+  version: string
+  status: string
+  status_message: string
+  repository: string
+  website: string
+  published: string
+  ways: ToolWay[]
+  usable: boolean
+  /** What it is called in the settings, when it is there. */
+  added: string | null
+  /** A name to call it by. */
+  short: string
+}
+
 /** How keeping a computer awake is going. */
 export interface Awake {
   /** Its SSH destination; empty for this computer. */
@@ -191,6 +253,14 @@ export const api = {
   modelServer: (host: string, profile: string, action: 'start' | 'stop' | 'restart' | 'status') => invoke<string>('model_server', { host: host || null, profile, action }),
   /** Save the commands that start (and stop) a profile's server in the profile. */
   modelServerSetup: (host: string, profile: string, start: string, stop: string) => invoke<string>('model_server_setup', { host: host || null, profile, start, stop }),
+  /** The MCP servers Betty uses on a computer. */
+  toolServers: (host: string) => invoke<{ servers: ToolServer[]; file: string; registry: string }>('tool_servers', { host: host || null }),
+  /** Look for MCP servers in the registry; `after` is a page's `next`. */
+  toolSearch: (host: string, words: string, after?: string) => invoke<{ servers: ToolEntry[]; next: string | null; old: boolean }>('tool_search', { host: host || null, words, after: after ?? null }),
+  toolAdd: (host: string, adding: { name: string; version: string; way: number; called: string; answers: Record<string, string> }) => invoke<{ name: string }>('tool_add', { host: host || null, adding }),
+  /** Start a server, or connect to it: which tools it has, or why it doesn't work. */
+  toolTry: (host: string, name: string) => invoke<{ ok: boolean; why?: string; tools?: { name: string; description: string; reads: boolean }[] }>('tool_try', { host: host || null, name }),
+  toolChange: (host: string, name: string, how: 'on' | 'off' | 'remove') => invoke<void>('tool_change', { host: host || null, name, how }),
   savedSessions: (host: string) => invoke<Saved[]>('saved_sessions', { host: host || null }),
   savedSession: (host: string, id: string) => invoke<any[]>('saved_session', { host: host || null, id }),
   /** Whether a folder is there; with `make`, it's made first. */

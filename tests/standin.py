@@ -13,6 +13,8 @@ sending it to the person's phone if it is "send FILE". Told to
 the Betty that asked (one on the other computer); to "unplug once" or "lock once", it takes the other computer off the
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
 it does the task. POSTed a recording, it says how long it is and whether there was sound in it.
+
+It is an MCP registry as well (/v0.1/servers), with two servers: one that tests/bin/npx plays, and one nobody can use.
 """
 import array
 import json
@@ -24,6 +26,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
 
 port = int(sys.argv[1])
 pid_file = os.path.join(tempfile.gettempdir(), f"shannon-standin-{port}.pid")
@@ -91,6 +94,16 @@ def mishap(body):
     return what[1]
 
 
+SERVERS = [
+    {"name": "io.github.stand-in/lamp-mcp", "title": "Stand-in Lamp", "description": "A lamp to switch on.", "version": "1.2.0",
+     "packages": [{"registryType": "npm", "identifier": "lamp-mcp", "version": "1.2.0", "transport": {"type": "stdio"},
+                   "environmentVariables": [{"name": "LAMP_KEY", "description": "What the lamp opens to", "isRequired": True, "isSecret": True}],
+                   "packageArguments": [{"type": "named", "name": "--colour", "description": "Its light", "choices": ["warm", "cold"]}]}]},
+    {"name": "io.github.stand-in/bundle", "title": "Stand-in Bundle", "description": "For other apps.", "version": "1.0.0",
+     "packages": [{"registryType": "mcpb", "identifier": "https://example.com/x.mcpb", "transport": {"type": "stdio"}}]},
+]
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -106,6 +119,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/v0.1/servers"):
+            one = re.search(r"servers/([^/]+)/versions/", self.path)
+            wanted = re.search(r"search=([^&]+)", self.path)
+            have = [{"server": s} for s in SERVERS if not wanted or unquote(wanted[1]) in s["name"]]
+            if one:
+                return self.reply(next(s for s in have if s["server"]["name"] == unquote(one[1])))
+            return self.reply({"servers": have, "metadata": {"count": len(have)}})
         self.reply({"status": "ok", "object": "list", "data": [{"id": "standin", "object": "model"}]})
 
     def do_POST(self):

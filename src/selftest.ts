@@ -1,6 +1,6 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery and away need no
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery, away and tools need no
 // real model: tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
 import type { VoiceConfig } from './api'
@@ -84,6 +84,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.speech && wants('voice')) await voicePart(o.speech)
     if (o.late && wants('recovery')) await recoveryPart(o.late)
     if (o.late && wants('away')) await awayPart()
+    if (o.late && wants('tools')) await toolsPart()
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
@@ -291,6 +292,56 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await until('the models', () => $$('.machine-model').length > 0, 0.5)
     if (labelled(`Start ${name}`)) labelled(`Start ${name}`)!.click()
     await until(`${name} to run`, () => labelled(`Stop ${name}`), 0.5)
+  }
+
+  async function toolsPart() {
+    // Added on this computer, and taken out again.
+    await openSection('Tools')
+    await until('the registry', () => $$('.tool-entry').length === 2, 0.5)
+    await check('the registry is listed', /Stand-in Lamp\s?stand-in on GitHub/.test(words('.tool-entry').join()), words('.tool-entry').join(' ; '))
+    await picture('registry')
+    byText('.tool-entry', 'Stand-in Bundle')!.click()
+    await until('why it can’t be used', () => /can’t use this one/.test(words('.tool-care').join()), 0.1)
+    await check('one that can’t be used says why, and can’t be added', !byText('.tool-page .btn', 'Add to'), words('.tool-care').join())
+    byText('.tool-page .btn', 'Cancel')!.click()
+    fill(await until('the search', () => labelled('Search the registry'), 0.1), 'lamp')
+    await until('the lamp alone', () => $$('.tool-entry').length === 1 && !$('.tool-list.stale'), 0.3)
+    await add()
+    await check('it is added, tried, and says what it can do', /switch on Switch the lamp on/.test(words('.tool-tools').join()), words('.tool-page').join())
+    await picture('added')
+    byText('.tool-page .btn', 'Done')!.click()
+    await until('it to be on the list', () => !$('.tool-page') && /lamp.*npx -y lamp-mcp@1\.2\.0 --colour warm/.test(words('.set-tool').join()), 0.2)
+    await check('the list has it, without its key', !/sesame/.test(document.body.textContent ?? '') && /Added/.test(words('.tool-entry').join()), words('.set-tool').join())
+    labelled('Use lamp')!.click()
+    await until('it to be off', () => $('.set-tool.off'), 0.2)
+    labelled('Remove lamp')!.click()
+    ;(await until('the question', () => byText('.modal-actions .btn', 'Remove'), 0.2)).click()
+    await until('it to be gone', () => !$('.set-tool'), 0.2)
+    await check('it is switched off, then removed', true)
+
+    // On another computer, over SSH, first with the wrong key.
+    byText('.tools-list > .segmented button', 'There')!.click()
+    await until('the registry, asked from there', () => $$('.tool-entry').length === 1 && !$('.tool-list.stale'), 0.4)
+    await add('open says me')
+    await check('one that doesn’t work says why', /the lamp stays dark/.test(words('.server-trouble').join()), words('.tool-page').join())
+    await picture('wrong-key')
+    byText('.tool-page .btn', 'Remove it')!.click()
+    await until('the list', () => !$('.tool-page') && !$('.set-tool'), 0.4)
+    await add()
+    await check('it works on another computer', /New conversations on There have its 1 tool/.test(words('.tool-page').join()), words('.tool-page').join())
+
+    async function add(password = 'open sesame') {
+      byText('.tool-entry', 'Stand-in Lamp')!.click()
+      const secret = await until('the form', () => labelled('LAMP_KEY'), 0.2)
+      const button = byText('.tool-page .btn', 'Add to') as HTMLButtonElement
+      if (!button.disabled || !/npx -y lamp-mcp@1\.2\.0/.test(words('.tool-care pre').join())) throw new Error('the form doesn’t wait for the key, or doesn’t show the command')
+      fill(secret, password)
+      fill(labelled('colour')!, 'warm')
+      await sleep(100)
+      if (password === 'open sesame' && n < 3) await picture('form')
+      button.click()
+      await until('it to be tried', () => $('.tool-tools') || $('.tool-page .server-trouble'), 0.5)
+    }
   }
 
   async function serversPart() {

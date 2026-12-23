@@ -24,6 +24,8 @@ credit for the find if you'd like it.
   that runs something in Shannon's own window, or gets at its commands.
 - **A question that misleads**: Shannon showing one change or command, and something else happening when you press
   **Allow**.
+- **The Tools page**: an entry in the registry that runs something other than the command you were shown, or gets at a key
+  you gave to another server.
 - **A path, a name or an address** that ends up as a command on this computer or on another one.
 - A password, key or secret that ends up in a log, a file or a message where it doesn't belong.
 

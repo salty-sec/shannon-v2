@@ -101,6 +101,8 @@ what you want, and press Enter. **Explain this project** is a good first thing t
   all your conversations are in one list.
 - **Run a team.** In a [swarm](docs/swarm.md), one agent splits up the work and the others each take a part. When a model
   crashes or a computer drops off the network, Shannon brings that agent back where it was.
+- **Give them more tools.** Pick from the public registry of MCP servers, such as a browser, a database or a service you
+  use, and [add one with a few clicks](docs/guide.md#more-tools).
 - **Look after your models.** Say once how a model is started, and Shannon [starts it when it's
   needed](docs/servers.md), stops it to free its memory, and restarts it after a crash. Computers don't go to sleep while
   their agents work.
@@ -117,7 +119,8 @@ what you want, and press Enter. **Explain this project** is a good first thing t
 
 - **Nothing leaves your computers unless you send it.** Shannon has no account, no telemetry and no servers of ours. It
   talks to your own model servers, and to your own computers over SSH. If you choose a cloud model in Betty, your requests
-  go to that provider, and only then.
+  go to that provider, and only then. The page for adding tools reads a public list while it is open, and a tool you add
+  may send what an agent gives it to the service it is for.
 - **Edits wait for your yes**, until you say otherwise. You choose how much the model may do without asking, from "plan
   first" to "full access".
 - **Commands run in a sandbox**, which Betty builds. They can write only in your project and the temporary folder, and have

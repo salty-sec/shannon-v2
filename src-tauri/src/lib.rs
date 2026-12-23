@@ -37,6 +37,8 @@ pub mod store;
 #[cfg(desktop)]
 pub mod swarm;
 #[cfg(desktop)]
+pub mod tools;
+#[cfg(desktop)]
 pub mod voice;
 
 #[cfg(desktop)]
