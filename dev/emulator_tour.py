@@ -202,10 +202,21 @@ def tour(code):
     adb("install", "-r", APK)
     shell("settings put global hide_error_dialogs 1")
     shell("cmd uimode night no")
-    shell(f"am start -W -n {APP}/.MainActivity")
+    # An emulator without a graphics chip is at its slowest while an app starts for the first time, and Android closes an
+    # app that doesn't take a tap within five seconds. So let it get going first, and begin again if that wasn't enough.
+    for attempt in range(3):
+        shell(f"am start -W -n {APP}/.MainActivity")
+        find("Pairing code", 90)
+        time.sleep(12 * (attempt + 1))
+        tap("Address")
+        time.sleep(8)
+        if any(n[0] == "Pairing code" for n in nodes()):
+            break
+        print("Android closed it while it was starting; once more", flush=True)
+        shell("input keyevent HOME")
 
     # Pairing.
-    find("Pairing code", 90)
+    hide_keyboard()
     picture("01-pair")
     write("Address", HOME)
     write("Pairing code", code)

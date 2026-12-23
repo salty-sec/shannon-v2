@@ -25,8 +25,8 @@ export function keepFindable(page: Element): () => void {
         return m
       })
     grown.clear()
-    // Long enough for the web view to have seen it.
-    setTimeout(() => marks.forEach((m) => m.remove()), 400)
+    // Long enough for the web view to have seen it, on a slow emulator too.
+    setTimeout(() => marks.forEach((m) => m.remove()), 2000)
   }
   const watch = new MutationObserver((changes) => {
     for (const c of changes) {

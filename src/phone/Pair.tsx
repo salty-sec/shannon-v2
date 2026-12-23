@@ -46,7 +46,7 @@ export function Pair({ why, onPaired }: { why: string; onPaired: (s: LinkStatus)
         </label>
         <label>
           Pairing code
-          <input className="input mono code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD-2345" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} />
+          <input className="input mono pair-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCD-2345" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} />
         </label>
         {error && <p className="notice error" role="alert">{error}</p>}
         <button className="btn yes big" disabled={busy || !address.trim() || code.replace(/[^A-Za-z0-9]/g, '').length < 8}>

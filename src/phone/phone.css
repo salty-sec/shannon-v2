@@ -295,7 +295,9 @@ button { touch-action: manipulation; }
 @keyframes breathe-soft { 50% { opacity: 0.55; } }
 .pair .card { display: grid; gap: 16px; padding: 18px; }
 .pair ol { list-style: none; counter-reset: n; display: grid; gap: 11px; font-size: 0.94rem; color: var(--text-dim); } .pair li { counter-increment: n; display: block; position: relative; padding-left: 34px; } .pair li::before { content: counter(n); position: absolute; left: 0; top: 0; width: 23px; height: 23px; border-radius: 50%; display: grid; place-items: center; font: 600 0.78rem var(--font-mono); color: var(--accent); background: var(--accent-soft); } .pair li b { color: var(--text); }
-.pair label { display: grid; gap: 7px; font-size: 0.88rem; font-weight: 550; } .pair .code { font-size: 1.15rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.pair label { display: grid; gap: 7px; font-size: 0.88rem; font-weight: 550; } .pair-code.input { font-size: 1.15rem; letter-spacing: 0.1em; text-transform: uppercase; }
+/* Both fields and the button fit above the keyboard. */
+[data-typing='yes'] .pair :is(.hello, ol) { display: none; }
 
 /* ── What went wrong, over everything ───────────────────────────────────── */
 .phone .toasts { top: calc(var(--top) + 62px); left: 14px; right: 14px; translate: none; justify-items: stretch; }
