@@ -98,8 +98,11 @@ def nodes():
     return found
 
 
-def find(words, seconds=30, kind=None):
+def find(words, seconds=30, kind=None, again=None):
+    """Wait for some words. `again` opens the same screen anew every fifteen seconds: Android's web view sometimes keeps an
+    old account of a page (src/phone/findable.ts), and then what was added to it can't be found."""
     end = time.time() + seconds
+    nudge = time.time() + 15
     seen = []
     while time.time() < end:
         seen = nodes()
@@ -111,6 +114,9 @@ def find(words, seconds=30, kind=None):
             for n in seen:
                 if (n[0] == words if whole else words in n[0]) and (kind is None or kind in n[3]):
                     return n
+        if again and time.time() > nudge:
+            again()
+            nudge = time.time() + 15
         time.sleep(0.4)
     picture("lost")
     raise SystemExit(f"never saw {words!r}; there was: {[n[0] for n in seen]}\n{adb('logcat', '-d', '-t', '300')}")
@@ -228,7 +234,7 @@ def tour(code):
     find("Model: Gemma 4 27B", 60)
     picture("02-home")
     ask("Add a rest timer between sets")
-    find("Allow from now on", 240)
+    find("Allow from now on", 240, again=lambda: (back(), tap("Add a rest timer between sets")))
     picture("03-needs-you")
     shell("cmd uimode night yes")
     time.sleep(3)
@@ -240,7 +246,7 @@ def tour(code):
     picture("05-sessions")
     tap("Add a rest timer between sets")
     tap("Allow", kind="Button")
-    find("Done", 90)
+    find("Done", 90, again=lambda: (back(), tap("Add a rest timer between sets")))
     picture("06-done")
     assert any(n[0] == "Add a rest timer between sets" for n in nodes()), "what the person asked should be the title"
     find("rest-timer-report.md")
@@ -292,10 +298,10 @@ def tour(code):
     find("Give them a task", 30)
     write("Message lead", "Build a unit converter")
     tap("Send")
-    find("Your piece", 40)
+    find("Your piece", 60, again=lambda: (hide_keyboard(), tap("Tasks"), tap("Board")))
     hide_keyboard()
     picture("11-swarm-board")
-    tap("builder")
+    tap("the cat builder")
     find("Back")
     picture("12-swarm-agent")
     back()
@@ -326,9 +332,9 @@ def tour(code):
     for n in range(int(os.environ.get("TOUR_QUESTIONS", "1"))):
         tap("Home")
         ask(f"Question {n + 1}")
-        find("Allow from now on", 60)
+        find("Allow from now on", 60, again=lambda: (back(), tap(f"Question {n + 1}")))
         tap("Allow", kind="Button")
-        find("14 tests pass", 60)
+        find("14 tests pass", 60, again=lambda: (back(), tap(f"Question {n + 1}")))
         find("Review 2 files", 5)
         print("a question found:", n + 1, flush=True)
         back()
