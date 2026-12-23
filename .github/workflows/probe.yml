@@ -7,7 +7,11 @@ permissions:
   actions: read
 jobs:
   emulator:
-    name: Phone app on an emulator
+    name: emu ${{ matrix.still }}
+    strategy:
+      fail-fast: false
+      matrix:
+        still: ['0', '1', '2']
     runs-on: ubuntu-latest
     env:
       # What a Pixel 9a runs. Its screen below is the Pixel's in points (411 by 923) at two thirds of its pixels, which
@@ -21,7 +25,7 @@ jobs:
           path: built
           pattern: shannon-*
           merge-multiple: true
-          run-id: 51220610091
+          run-id: 51223386856
           github-token: ${{ github.token }}
       - name: Let the emulator use the processor's virtualization
         run: |
@@ -53,6 +57,7 @@ jobs:
       - name: Through its screens
         run: |
           chmod +x built/shannon
+          [ ${{ matrix.still }} = 0 ] || adb shell settings put global animator_duration_scale 0
           python3 dev/emulator_tour.py built/shannon built/shannon-phone-emulator.apk pictures
         timeout-minutes: 25
       - name: What the phone's log said
@@ -61,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phone-pictures
+          name: phone-pictures-${{ matrix.still }}
           path: pictures
       - name: Pictures, as text
         if: always()
