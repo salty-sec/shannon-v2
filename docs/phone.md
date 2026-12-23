@@ -4,7 +4,8 @@ The phone app shows what the agents on your computers are doing, lets you answer
 they make on your phone. It runs no agents and no models itself: everything happens at home, in Shannon, and the phone
 is a window onto it.
 
-It is an Android app, made for and measured on a Pixel 9a's screen; it needs Android 11 or newer.
+It is an Android app and needs Android 11 or newer. It was made for the screen of a Pixel 9a. Other phones should do, but
+nobody has checked how it looks on them.
 
 <img src="images/phone-motion.webp" width="300" alt="A recording: a task is typed, the model works on it, asks before it changes a file, and finishes">
 
@@ -55,8 +56,8 @@ On your phone:
 
 Every pull request and every change to `main` builds the app on GitHub:
 
-1. On GitHub, open the pull request, then **Checks**, then **CI**. (For `main`: the **Actions** tab, then the newest
-   run.) At the bottom of the run's page is a list called **Artifacts**.
+1. On GitHub, sign in, open the **Actions** tab and then the newest **CI** run on `main`. (For a pull request: **Checks**,
+   then **CI**.) At the bottom of the run's page is a list called **Artifacts**.
 2. Download **shannon-phone**. It is a zip with `shannon-phone.apk` in it. If you do this on the phone, the Files app
    opens the zip.
 3. Open the APK on the phone. Android asks whether the app you opened it from may install apps; allow that once.
@@ -66,7 +67,7 @@ Or, with the phone on USB and USB debugging turned on: `adb install shannon-phon
 
 **Installing a newer build.** Android only installs an update over an app that was signed with the same key, and each
 of GitHub's build machines makes a key of its own. Until the repository has a key, uninstall the old app first, then
-pair again. To give it one, make a key once:
+pair again. To give a repository of your own one, make a key once:
 
 ```sh
 keytool -genkeypair -v -keystore shannon.jks -alias shannon -keyalg RSA -keysize 4096 -validity 10000
