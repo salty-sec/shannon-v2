@@ -31,6 +31,8 @@ const STATUS: Record<string, string> = { starting: 'starting', idle: 'free', wor
 /** What the board says about an agent, as a sentence: "its model isn’t running" becomes "Its model isn’t running." */
 const sentence = (s: string) => s && s[0].toUpperCase() + s.slice(1).replace(/[.…]?$/, (end) => end || '.')
 
+const NO_BROWSER = 'Its Betty found no browser on that computer. Install Firefox or Chromium there, then start the swarm again.'
+
 /** What the person can do for an agent that doesn't come back by itself. */
 function AgentFix({ a }: { a: BoardAgent }) {
   const p = useMachine(a.host)?.profiles.find((x) => x.name === a.profile)
@@ -67,6 +69,7 @@ const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who,
         <span className="agent-facts">
           <span className="model">{a.model}</span>
           <span>{ofMax(a.context_used, a.context_max)} context</span>
+          {a.pages === false && <span className="lacks" title={NO_BROWSER}>can’t open web pages</span>}
           <span>{c?.readTps ? `${Math.round(c.readTps).toLocaleString()} read · ` : ''}{c?.writeTps ? `${Math.round(c.writeTps)} write tok/s` : a.last_heard ? `heard ${ago(a.last_heard * 1000)}` : ''}</span>
         </span>
       </span>
@@ -266,6 +269,7 @@ function AgentPanel({ a, at, c, tasks, naming, onNaming, onClose }: { a: BoardAg
         )}
         {a.status === 'recovering' && <div className="notice in-panel coming"><i className="spin" /> {sentence(a.detail)} <Going since={a.since * 1000} /> <button className="link" onClick={() => openGuide('swarm', 'When an agent goes down')}>What happens now</button></div>}
         {(a.status === 'idle' || a.status === 'working') && <NotRunning host={a.host} profile={a.profile} />}
+        {a.pages === false && <div className="notice in-panel"><p>{a.called} can’t open web pages, so it can’t check the ones it makes.</p><p className="fine">{NO_BROWSER} <button className="link" onClick={() => openGuide('swarm', 'Checking web pages')}>More about this</button></p></div>}
         {tab === 'talk' && <Transcript c={c} answers={{}} empty={<div className="ready">Nothing from {a.called} yet.</div>} />}
         {tab === 'tasks' && (
           <div className="tab">

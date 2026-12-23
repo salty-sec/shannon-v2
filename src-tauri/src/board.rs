@@ -61,6 +61,8 @@ pub struct AgentInfo {
     /// The prompt's size at the agent's last model call, and its context window (0 when unknown).
     pub context_used: u64,
     pub context_max: u64,
+    /// Whether it can open web pages (its Betty found a browser), once it has said which tools it has.
+    pub pages: Option<bool>,
     /// When the agent last showed a sign of life (seconds since the epoch).
     pub last_heard: f64,
     /// A question it asked and is waiting on, with who it was put to.
@@ -533,8 +535,13 @@ impl Board {
         } else {
             format!(" ({})", a.detail)
         };
+        let pages = if a.pages == Some(false) {
+            ", can't open web pages (no browser there)"
+        } else {
+            ""
+        };
         format!(
-            "- {}{}: {} on {}, model {}; {}{detail}{ctx}{heard}",
+            "- {}{}: {} on {}, model {}; {}{detail}{ctx}{heard}{pages}",
             a.title(),
             if a.name == me { " (you)" } else { "" },
             a.role,
@@ -1263,6 +1270,23 @@ mod tests {
             b.call("one", "board_task", &json!({"id": 1, "status": "finished"}))
                 .1
         );
+    }
+
+    #[test]
+    fn the_team_is_told_who_can_not_open_web_pages() {
+        let (b, _rx) = board();
+        let line = |b: &Board| b.call("lead", "board_agents", &json!({})).0;
+        // Not before it has said which tools it has.
+        assert!(!line(&b).contains("web pages"));
+        b.update("one", |a| a.pages = Some(false));
+        let said = line(&b);
+        let one = said.lines().find(|l| l.contains("can't open web pages"));
+        assert!(
+            one.is_some_and(|l| l.starts_with("- one: worker")),
+            "{said}"
+        );
+        b.update("one", |a| a.pages = Some(true));
+        assert!(!line(&b).contains("web pages"));
     }
 
     #[test]

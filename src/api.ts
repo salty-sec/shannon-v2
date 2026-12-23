@@ -72,6 +72,8 @@ export interface BoardAgent {
   context_used: number
   context_max: number
   last_heard: number
+  /** Whether it can open web pages (its Betty found a browser there); null until it has said which tools it has. */
+  pages?: boolean | null
   question: { id: string; text: string; options: string[]; to: string } | null
   session: string
   /** Where it runs (its computer's SSH destination, empty for this one), and with which profile. */

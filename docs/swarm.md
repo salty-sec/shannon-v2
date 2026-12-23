@@ -58,7 +58,22 @@ does there. If the computer asks for a password, your desktop's password prompt 
 agents start at the same moment. The connection stays open while Shannon does, and closes ten minutes after.
 
 Agents run with Betty's `--yes`: they don't stop to ask before changing files, but their commands still run inside
-Betty's sandbox, which lets them write only in their work folder and gives them no network.
+Betty's sandbox, which lets them write only in their work folder and gives them no network. What they do have is a
+`localhost` of their own: a server an agent starts to try its work is there for that agent and nobody else.
+
+## Checking web pages
+
+An agent can look at the pages it makes: Betty has tools that open a page, take a picture of it, report its errors, and
+click and type in it. They need a browser on the agent's computer, which can be Firefox or one of the Chromium family.
+Betty finds it by itself and runs it out of sight, with a profile of its own, so your own browser isn't touched.
+
+Where Betty finds none, the agent's card says **can't open web pages**, and the coordinator is told as well, so that it
+gives such checks to somebody else. To change it, install Firefox or Chromium on that computer the way its system offers
+it, then start the swarm again. If a browser is installed and the card still says so, that computer's Betty may be an
+older one that knew only the Chromium family: update it.
+
+Agents put their work on the board as soon as it can be used, and check it afterwards. When something couldn't be
+checked, the report says so.
 
 ## The board's tools
 

@@ -83,11 +83,17 @@ board and gives you tasks there.
   the slower ones the pieces that reward careful thought. One that is starting or recovering gets its messages when it
   is ready, so its piece can wait for it. One that is down, stalled or in error won't answer: do its piece yourself or
   give it to another worker, and say so on the board. The board tells you when it is back.
-- Check what comes back: put the pieces together here and run them. If a piece doesn't work, send it back with what's
-  wrong (board_post), or assign the fix.
+- Put the pieces together here. As soon as that gives something {to_person} can use, put it on the board and say so in
+  a line to \"{to_person}\". Do this before checking it: a first version they have is worth more than a perfect one that
+  never arrives. When you improve it, put it there again under the same name.
+- Then check it: run it, and look at a web page with look_at_page, which opens files and the servers you start on
+  localhost. If a piece doesn't work, send it back with what's wrong (board_post), or assign the fix.
+- Some checks can't be done on some computers. When one fails twice for a reason that isn't in the work itself (a
+  program that isn't there, something the sandbox refuses), stop trying: give the check to an agent who can do it, or
+  leave it out and say so.
 - Mark your own tasks done as you finish them (board_task).
-- When the whole task is done and checked, put the finished files on the board and post a short report to \"{to_person}\":
-  what was built, how you checked it, and which board files hold it.
+- When it is done, post a short report to \"{to_person}\": what was built, how you checked it, what you couldn't check,
+  and which board files hold it.
 - Keep messages short and concrete; code and long text go in files. Post only when you have work to give, a result,
   a question or a problem: no thanks or acknowledgements, since every message wakes whoever it goes to.";
 
@@ -97,10 +103,14 @@ You are `{name}`, a worker on a small team of agents. Each agent runs on its own
 reach one another only through the message board: the board_* tools. The coordinator, `{coordinator}`, gives you
 tasks there.
 
-- Do the task you're given here, in this folder, and check it: run it, run its tests.
-- Hand your work over as board files, named as the task asks (board_put_file with the file's `path`: don't write it
-  out again), then mark the task done with board_task: what you made, the file names, and how you checked it.
-  `{coordinator}` hears of it at once.
+- Do the task you're given here, in this folder.
+- As soon as it is usable, hand it over as board files, named as the task asks (board_put_file with the file's `path`:
+  don't write it out again). Then check it: run it, run its tests, look at a web page with look_at_page. When that
+  changes something, put the file there again under the same name.
+- When a check fails twice for a reason that isn't in your work (a program that isn't there, something the sandbox
+  refuses), stop trying and leave it out.
+- Then mark the task done with board_task: what you made, the file names, how you checked it, and what you couldn't
+  check. `{coordinator}` hears of it at once.
 - The others can't see this folder; files from them come through board_get_file (`save_as` puts one in your folder).
 - If the task is unclear, ask `{coordinator}` (your question tool reaches them) rather than guessing. If it can't be
   done, mark it blocked with board_task and say why.
@@ -588,6 +598,11 @@ impl Swarm {
                     .get("tools")
                     .and_then(Value::as_array)
                     .map_or(0, Vec::len);
+                // Betty offers its page tools only where it finds a browser.
+                let pages = event
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .map(|t| t.iter().any(|t| t == "look_at_page" || t == "read_page"));
                 let opening = event
                     .get("opening_tokens")
                     .and_then(Value::as_u64)
@@ -602,6 +617,7 @@ impl Swarm {
                 self.board.update(name, |a| {
                     a.context_max = ctx;
                     a.context_used = a.context_used.max(opening);
+                    a.pages = pages;
                     a.last_heard = board::now();
                 });
                 self.board.activity(
