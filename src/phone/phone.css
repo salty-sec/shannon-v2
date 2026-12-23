@@ -9,7 +9,8 @@ html { font-size: 16px; -webkit-text-size-adjust: none; }
 :root { --win-r: 0px; --ground: 100%; --pane: 50%; --top: 0px; --bottom: 0px; --gut: 16px; --tabs: 68px; --spring: cubic-bezier(0.3, 1.36, 0.5, 1); --out: cubic-bezier(0.16, 1, 0.3, 1); }
 * { -webkit-tap-highlight-color: transparent; }
 body { overscroll-behavior: none; }
-.phone { background: var(--bg); }
+/* clip and not hidden: a hidden box can still be scrolled, by a field that wants to be seen above the keyboard. */
+.phone { background: var(--bg); overflow: clip; }
 button { touch-action: manipulation; }
 .mono { font-family: var(--font-mono); }
 .good { color: var(--good); } .bad { color: var(--bad); }

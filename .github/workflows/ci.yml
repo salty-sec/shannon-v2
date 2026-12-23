@@ -36,8 +36,9 @@ jobs:
           workspaces: src-tauri
       - name: Tauri's system libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+          # The package servers sometimes stop answering in the middle.
+          for _ in 1 2 3; do sudo timeout 90 apt-get update && break; done
+          for _ in 1 2 3; do sudo timeout 300 apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev && break; done
       - run: npm ci
       - name: The interface builds
         run: npm run build
@@ -152,7 +153,6 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
         timeout-minutes: 12
       - name: Tauri's system libraries
-        # The package servers sometimes stop answering in the middle.
         run: |
           for _ in 1 2 3; do sudo timeout 90 apt-get update && break; done
           for _ in 1 2 3; do sudo timeout 180 apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libxdo3 && break; done
