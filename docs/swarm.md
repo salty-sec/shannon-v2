@@ -37,8 +37,9 @@ lines added to its prompt (`betty ask --append-prompt`). Nothing in your own Bet
 
 The board listens only on `127.0.0.1`. An agent on another computer reaches it through a port forwarded back over its
 SSH connection, so nothing is opened to your network. Each agent's board address carries a secret of its own, so one
-agent can't speak as another. Shannon keeps one SSH connection per computer open while the swarm runs; if the
-computer asks for a password, your desktop's password prompt asks you for it once.
+agent can't speak as another. Shannon keeps one SSH connection per computer and uses it for everything it
+does there. If the computer asks for a password, your desktop's password prompt asks you for it once, however many
+agents start at the same moment. The connection stays open while Shannon does, and closes ten minutes after.
 
 Agents run with Betty's `--yes`: they don't stop to ask before changing files, but their commands still run inside
 Betty's sandbox, which lets them write only in their work folder and gives them no network.
@@ -56,7 +57,10 @@ Each agent has these tools for the board, on top of all of Betty's own:
 | `board_read` | Read the messages sent to it, to everyone, and by it. |
 | `board_agents` | Who is on the board: role, computer, model, status, how full each one's context is, and when it was last heard from. |
 | `board_watch` | What one agent has been doing lately: its tool calls, replies and errors. |
-| `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. A file goes from folder to board to folder as it is (`path`, `save_as`), so no model has to write it out again or make room for it in its context. |
+| `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. Any kind of file goes, up to 32 MB: code, pictures, sound, archives. It moves from folder to board to folder as it is, byte for byte (`path`, `save_as`), so no model has to write it out again or make room for it in its context. |
+
+A file on the board opens with a click: text and pages as before, pictures and sound in a small player. **Save…** puts a
+copy wherever you choose on your own computer.
 
 ## When an agent goes down
 
@@ -85,4 +89,4 @@ taken as the answer.
 - **Tasks.** The team's shared list: what is under way, waiting, blocked and done, who has each task and for how long.
 - **Message board.** Every message, with tasks given out, questions and the board's health notes marked. You can write
   to any agent, or to everyone.
-- **Files.** What the agents have handed each other; click one to read it.
+- **Files.** What the agents have handed each other; click one to read, look at or play it, or to save a copy.

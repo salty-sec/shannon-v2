@@ -15,7 +15,8 @@ carries on as its own project. The lessons that carried over are listed in `docs
   phones (`link.rs`) both go through it, so a new ability belongs there, not in either of them. It also keeps each
   conversation's events, which is how a phone can open one in the middle.
 - `agent.rs` runs one Betty process, `swarm.rs` and `board.rs` the swarm, `outbox.rs` the `send_file` tool and the files
-  sent with it, `mcp.rs` what those tool servers share.
+  sent with it, `mcp.rs` what those tool servers share. `ssh.rs` is the one connection per computer that all of them go
+  through: whatever runs on another computer calls `ssh::connect` first.
 - `phone.rs` is the phone's side of the link, and decides what becomes a notification. It has nothing of Android's in
   it; `device.rs` does, and calls the Kotlin in `src-tauri/gen/android/app/src/main/java/dev/shannon/phone/`.
 - `src/` is the desktop's interface and `src/phone/` the phone's. They share `state.ts` (Betty's events folded into a
@@ -27,9 +28,8 @@ carries on as its own project. The lessons that carried over are listed in `docs
 ## Where the work stands
 
 - **Milestone 5 (this app, on Tauri): built**, with the gaps that `README.md` lists.
-- **The design pass: built** (pull request 3). Five palettes with a light and a dark side, glass, companions, lights that
-  move while a model works. It was merged into the milestone's branch just after that branch went into `main`, so it
-  reached `main` only with the phone app (pull request 4).
+- **The design pass: built** (pull requests 3 and 5). Five palettes with a light and a dark side, glass, companions, lights
+  that move while a model works. The phone app wears the same.
 - **The phone app: built** (`docs/phone.md`, `docs/phone-protocol.md`), and wears that same design. Its maintainer wants
   it to have Shannon's flair, motion and finish. Betty has no per-hunk accept and reject yet, so the phone's review of
   changes only shows them.

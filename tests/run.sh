@@ -3,12 +3,13 @@
 # (cargo build in src-tauri), the interface's server (npm run dev), Python 3, and Betty.
 #
 #   tests/run.sh                     everything, each part in a window of its own, at once
-#   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping) or voice
+#   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping), voice, or
+#                                    files (a sound handed from one agent to another)
 #   PICTURES=folder tests/run.sh     with pictures of the screens
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice)
+parts=(names servers voice files)
 
 if [ $# = 0 ]; then
     pids=()
@@ -54,7 +55,9 @@ cat > "$XDG_CONFIG_HOME/shannon-v2/selftest.json" << JSON
 {"model": "Stand-in One", "folder": "$work/folder", "swarmTask": "", "pictures": "${PICTURES:-}",
  "speech": {"url": "http://127.0.0.1:$speech", "start": "exec python3 '$here/standin.py' $speech", "stop": "", "model": ""}}
 JSON
+python3 "$here/handover.py" make "$work/helper/high"
 PATH=$here/bin:$PATH SHANNON_SELFTEST=$1 "${SHANNON:-../src-tauri/target/debug/shannon}"
+if [ "$1" = files ]; then python3 "$here/handover.py" same "$work/helper/high" "$work/lead/high"; fi
 # What Shannon started, it stops: its speech server.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     curl -s -o /dev/null -m 1 "http://127.0.0.1:$speech/health" || exit 0

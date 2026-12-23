@@ -1,6 +1,6 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers and voice need no real model:
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice and files need no real model:
 // tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
 import type { VoiceConfig } from './api'
@@ -78,6 +78,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     // With stand-ins, whose names they know.
     if (o.speech && wants('servers')) await serversPart()
     if (o.speech && wants('names')) await namesPart()
+    if (o.speech && wants('files')) await filesPart()
     if (o.speech && wants('voice')) await voicePart(o.speech)
   } catch (e) {
     failed++
@@ -337,6 +338,55 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await until('the conversation to say so', () => /Stand-in Two isn’t running/.test(words('.session .not-running').join()), 0.2)
     await check('the conversation says its model isn’t running, and can start it', !!$('.session .not-running [aria-label="Start Stand-in Two"]'))
     await picture('conversation-not-running')
+  }
+
+  async function filesPart() {
+    await running('Stand-in One')
+    const heard: string[] = []
+    addEventListener('message', (e) => heard.push(String(e.data)))
+    byText('.side-item', 'Swarm')!.click()
+    await until('the team', () => $$('.crew-card').length === 2, 0.5)
+    const free = () => until('everyone to be free', () => $$('.agent.working, .agent.starting').length === 0, 0.5)
+    const names = ['high/song.wav', 'high/pack.bin', 'high/index.html']
+    fill($<HTMLTextAreaElement>('.swarm-setup textarea')!, `for helper: hand over ${names[0]}`)
+    await sleep(100)
+    enter($('.swarm-setup textarea')!)
+    for (const [i, name] of names.entries()) {
+      await until(`${name} on the board`, () => words('.board-file code').includes(name) && $$('.board-task.done').length === i + 1, 1)
+      await free()
+      if (names[i + 1]) await send(`for helper: hand over ${names[i + 1]}`)
+    }
+    const listed = words('.board-file').join(' ; ')
+    await check('files are listed with their sizes', /44 KB/.test(listed) && /600 KB/.test(listed), listed)
+    for (const name of names.slice(0, 2)) {
+      await send(`fetch ${name}`)
+      await sleep(1000)
+      await free()
+    }
+    await picture('files')
+    const open = async (name: string) => {
+      $$('.board-file').find((f) => f.textContent?.includes(name))!.click()
+      return until(`${name} in its window`, () => $(`.viewer[aria-label$="${name}"]`), 0.2)
+    }
+    const close = () => $<HTMLElement>('.viewer [aria-label=Close]')!.click()
+    let box = await open('song.wav')
+    const player = await until('the player', () => box.querySelector('iframe'), 0.2)
+    await sleep(2000)
+    await check('a sound opens in a player', player.src.endsWith('/high/song.wav?show') && !byText('.viewer .btn', 'Copy'), player.src.replace(/^.*\/(?=high)/, ''))
+    await picture('sound')
+    close()
+    box = await open('pack.bin')
+    await check('a file nothing shows says so and can be saved', /isn’t text/.test(box.textContent ?? '') && !!byText('.viewer .btn', 'Save…'), words('.viewer .none').join())
+    await picture('not-text')
+    close()
+    await open('index.html')
+    const said = await until('the page to play the sound beside it', () => heard.find((h) => h.startsWith('song:')), 0.3)
+    await check('a page finds the sound beside it, and it can be played', said === 'song: 1', said)
+    await picture('page-with-sound')
+    close()
+    byText('.bar .btn', 'Stop the swarm')!.click()
+    ;(await until('the question', () => $<HTMLElement>('.modal .btn.danger'), 0.2)).click()
+    await until('the swarm to stop', () => $('.swarm-setup'), 0.5)
   }
 
   async function namesPart() {

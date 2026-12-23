@@ -75,7 +75,6 @@ export const phone = {
   focus: (session: string | null, background: boolean) => invoke<void>('phone_focus', { focus: { session, background } }),
   choose: (choice: 'watch' | 'autosave', on: boolean) => invoke<LinkStatus>('phone_choose', { choice, on }),
   save: (id: string, name: string) => invoke<string>('phone_save', { id, name }),
-  saveText: (name: string, text: string) => invoke<string>('phone_save_text', { name, text }),
   open: (uri: string, name: string, share = false) => invoke<void>('phone_open', { uri, name, share }),
   /** Dark, light, or as the phone is set. */
   theme: (theme: 'auto' | 'dark' | 'light') => invoke<void>('phone_theme', { theme }),

@@ -10,6 +10,7 @@ use crate::{
     agent::{self, sh_quote},
     board::now,
     mcp::{self, Asked},
+    ssh,
 };
 use axum::{
     Json, Router,
@@ -297,7 +298,8 @@ async fn copy_remote(host: &str, cwd: &str, path: &str, to: &Path) -> Result<u64
     if size > MAX_FILE {
         return Err(too_big(size));
     }
-    let mut child = agent::ssh(false)
+    // Over the connection that the look just now made sure of.
+    let mut child = ssh::command(host, false)
         .arg(host)
         .arg("--")
         .arg(format!("cat -- {}", sh_quote(real)))

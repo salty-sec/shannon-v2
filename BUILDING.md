@@ -109,17 +109,17 @@ comes from `~/.config/shannon-v2/selftest.json`:
 
 The conversation part approves what the model asks for, so give it a folder that holds nothing you need.
 
-Three parts need no model at all. `tests/run.sh` runs them with stand-ins for the model servers, the speech server and the
+Four parts need no model at all. `tests/run.sh` runs them with stand-ins for the model servers, the speech server and the
 microphone, in folders of their own, so nothing of yours is used or changed:
 
 ```sh
 (cd src-tauri && cargo build)      # a development build, and Betty on your PATH
 npm run dev &                      # the interface
-tests/run.sh                       # all three, side by side; or tests/run.sh names, servers or voice
+tests/run.sh                       # all four, side by side; or tests/run.sh names, servers, voice or files
 ```
 
-`names` renames agents while their swarm runs, `servers` starts and stops model servers (one of them broken), and `voice`
-talks into every kind of message box. `PICTURES=folder` keeps pictures of the screens.
+`names` renames agents while their swarm runs, `servers` starts and stops model servers (one of them broken), `voice`
+talks into every kind of message box, and `files` hands a sound from one agent to another and plays it. `PICTURES=folder` keeps pictures of the screens.
 
 To work on the interface alone, run `npx vite` and open `http://127.0.0.1:1420` in a browser: outside the app it shows
 made-up conversations and a made-up swarm (`src/demo.ts`).

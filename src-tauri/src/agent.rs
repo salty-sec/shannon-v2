@@ -1,11 +1,12 @@
 //! Running Betty: one `betty ask --jsonl` process, on this computer or on another one over SSH, that Shannon talks to
 //! in JSON lines (requests, approvals and answers in; events out).
 //!
-//! On another computer, Betty runs through `ssh`, which carries the JSON lines both ways. Shannon keeps one SSH
-//! connection per computer open (a control socket under its state folder), so a password is asked for once, by the
-//! desktop's password prompt (`SSH_ASKPASS`), and not again for every agent. A swarm's board is reached from the other
+//! On another computer, Betty runs through `ssh`, which carries the JSON lines both ways, over the one connection per
+//! computer that Shannon keeps open (see `ssh`), so a password is asked for once and not again for every agent. A swarm's
+//! board is reached from the other
 //! computer through a port forwarded back over the same connection, so nothing is opened to the network.
 
+use crate::ssh;
 use serde_json::Value;
 use std::{path::PathBuf, process::Stdio, sync::Arc};
 use tokio::{
@@ -84,57 +85,6 @@ pub fn sh_quote(word: &str) -> String {
     }
 }
 
-/// The ssh command, sharing one connection per computer (the destination is added by the caller). A `quiet` one never
-/// asks for a password: it is for what Shannon looks up by itself (whether a computer is there, its saved
-/// conversations), which must not put a password prompt in front of someone who asked for nothing.
-pub fn ssh(quiet: bool) -> Command {
-    let sockets = state_dir().join("ssh");
-    let _ = std::fs::create_dir_all(&sockets);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o700));
-    }
-    let mut cmd = Command::new("ssh");
-    cmd.args([
-        "-o",
-        "ControlMaster=auto",
-        "-o",
-        &format!("ControlPath={}/%C", sockets.display()),
-        "-o",
-        "ControlPersist=600",
-        "-o",
-        "ServerAliveInterval=30",
-        "-o",
-        if quiet {
-            "ConnectTimeout=6"
-        } else {
-            "ConnectTimeout=15"
-        },
-    ]);
-    if quiet {
-        cmd.args(["-o", "BatchMode=yes"]);
-        return cmd;
-    }
-    // A password, if one is needed, comes from the desktop's prompt: there is no terminal to type it in.
-    let askpass = std::env::var("SSH_ASKPASS").ok().or_else(|| {
-        [
-            "/usr/bin/ksshaskpass",
-            "/usr/lib/ssh/x11-ssh-askpass",
-            "/usr/bin/ssh-askpass",
-            "/usr/lib/openssh/gnome-ssh-askpass",
-        ]
-        .into_iter()
-        .find(|p| std::path::Path::new(p).exists())
-        .map(String::from)
-    });
-    if let Some(a) = askpass {
-        cmd.env("SSH_ASKPASS", a)
-            .env("SSH_ASKPASS_REQUIRE", "prefer");
-    }
-    cmd
-}
-
 /// Run a short command on `host` (or here), returning what it printed. `input` goes to its standard input.
 pub async fn run(host: Option<&str>, script: &str, input: Option<&str>) -> Result<String, String> {
     run_bytes(host, script, input)
@@ -151,14 +101,14 @@ pub async fn run_bytes(
     run_for(
         host,
         script,
-        input,
+        input.map(str::as_bytes),
         std::time::Duration::from_secs(90),
         false,
     )
     .await
 }
 
-/// The same, without ever asking for a password (see `ssh`).
+/// The same, without ever asking for a password (see `ssh::command`).
 pub async fn run_quiet(host: Option<&str>, script: &str) -> Result<Vec<u8>, String> {
     run_for(host, script, None, std::time::Duration::from_secs(60), true).await
 }
@@ -167,13 +117,14 @@ pub async fn run_quiet(host: Option<&str>, script: &str) -> Result<Vec<u8>, Stri
 pub async fn run_for(
     host: Option<&str>,
     script: &str,
-    input: Option<&str>,
+    input: Option<&[u8]>,
     limit: std::time::Duration,
     quiet: bool,
 ) -> Result<Vec<u8>, String> {
     let mut cmd = match host {
         Some(h) => {
-            let mut c = ssh(quiet);
+            ssh::connect(h, quiet).await?;
+            let mut c = ssh::command(h, quiet);
             c.arg(h).arg("--").arg(script);
             c
         }
@@ -197,13 +148,19 @@ pub async fn run_for(
             if host.is_some() { "ssh" } else { "sh" }
         )
     })?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin
-            .write_all(text.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let out = tokio::time::timeout(limit, child.wait_with_output())
+    let stdin = child.stdin.take();
+    let whole = async {
+        // Writing and reading go on together: a program that answers before it has read everything would otherwise
+        // wait for us while we wait for it. One that stops reading says why itself.
+        let send = async {
+            if let (Some(bytes), Some(mut stdin)) = (input, stdin) {
+                let _ = stdin.write_all(bytes).await;
+                let _ = stdin.shutdown().await;
+            }
+        };
+        tokio::join!(send, child.wait_with_output()).1
+    };
+    let out = tokio::time::timeout(limit, whole)
         .await
         .map_err(|_| format!("it took more than {} seconds", limit.as_secs()))?
         .map_err(|e| e.to_string())?;
@@ -272,7 +229,10 @@ pub async fn profiles(host: Option<&str>, quiet: bool) -> Result<Value, String> 
 
 impl Agent {
     /// Start Betty. Everything it says goes to `out`, ending with `Output::Exited`.
-    pub fn start(launch: &Launch, out: mpsc::UnboundedSender<Output>) -> Result<Agent, String> {
+    pub async fn start(
+        launch: &Launch,
+        out: mpsc::UnboundedSender<Output>,
+    ) -> Result<Agent, String> {
         let mut words = vec![
             "ask".to_string(),
             "--jsonl".into(),
@@ -291,7 +251,8 @@ impl Agent {
                 c
             }
             Some(host) => {
-                let mut c = ssh(false);
+                ssh::connect(host, false).await?;
+                let mut c = ssh::command(host, false);
                 for p in &launch.forward_ports {
                     c.args([
                         "-R",

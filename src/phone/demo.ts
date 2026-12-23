@@ -77,7 +77,6 @@ export function startPhoneDemo() {
         case 'phone_call':
           return call[args.method]?.(args.params) ?? null
         case 'phone_save':
-        case 'phone_save_text':
           await new Promise((r) => setTimeout(r, 600))
           return 'content://saved'
         default:

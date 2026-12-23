@@ -253,11 +253,9 @@ impl Phone {
             .unwrap()
             .clone()
             .ok_or("Not paired with a computer.")?;
-        if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err("There is no such file.".into());
-        }
+        let place = place(id).ok_or("There is no such file.")?;
         let r = client()?
-            .get(format!("http://{}/files/{id}", home.address))
+            .get(format!("http://{}/{place}", home.address))
             .bearer_auth(&home.secret)
             .send()
             .await
@@ -300,7 +298,8 @@ impl Phone {
     fn scratch(&self, id: &str) -> Result<PathBuf, String> {
         let dir = self.app.path().app_cache_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        Ok(dir.join(format!("{id}.part")))
+        let id = id.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        Ok(dir.join(format!("{}.part", &id[..id.len().min(80)])))
     }
 
     /// Stay connected for as long as the app runs, trying again after every break.
@@ -749,24 +748,21 @@ pub async fn phone_choose(
     Ok(phone.state())
 }
 
+/// Where a file is at home: one from the outbox by its id, or one on the swarm's board as `board/` and its name, encoded
+/// for an address.
+fn place(id: &str) -> Option<String> {
+    if let Some(name) = id.strip_prefix("board/") {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.!~*'()%/".contains(c);
+        let whole = name.split('/').all(|p| !p.is_empty() && p != "..");
+        return (whole && name.chars().all(plain)).then(|| id.to_string());
+    }
+    let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then(|| format!("files/{id}"))
+}
+
 #[tauri::command]
 pub async fn phone_save(phone: PhoneState<'_>, id: String, name: String) -> Result<String, String> {
     phone.download(&id, &name).await
-}
-
-/// Save words the phone already has (a file from the swarm's board) as a file in Downloads.
-#[tauri::command]
-pub async fn phone_save_text(
-    phone: PhoneState<'_>,
-    name: String,
-    text: String,
-) -> Result<String, String> {
-    let part = phone.scratch("text")?;
-    std::fs::write(&part, text).map_err(|e| e.to_string())?;
-    let base = name.rsplit('/').next().unwrap_or(&name);
-    let saved = device::save(&phone.app, &part, base).await;
-    let _ = std::fs::remove_file(part);
-    saved
 }
 
 #[tauri::command]
@@ -810,6 +806,25 @@ pub async fn phone_route(phone: PhoneState<'_>) -> Result<Option<String>, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_files_are() {
+        assert_eq!(place("ab12").as_deref(), Some("files/ab12"));
+        let song = "board/high/a%20song.wav";
+        assert_eq!(place(song).as_deref(), Some(song));
+        for bad in [
+            "",
+            "../live",
+            "a/b",
+            "board/",
+            "board/../live",
+            "board//x",
+            "board/a?b",
+            "board/a b",
+        ] {
+            assert_eq!(place(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn addresses_as_people_type_them() {

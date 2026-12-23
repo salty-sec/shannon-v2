@@ -13,6 +13,7 @@ It is HTTP on port 4717. Requests from addresses that aren't private, or with an
 | `POST /pair` | `{"code": "ABCD-2345", "name": "Pixel 9a"}` returns `{"secret", "computer"}`, or 403 and `{"error"}`. |
 | `GET /live` | A WebSocket, below. |
 | `GET /files/{id}` | A file from the outbox. |
+| `GET /board/{name}` | A file on the swarm's board, whole, whatever kind it is. |
 
 `/live` and `/files` need `Authorization: Bearer SECRET`, and answer 401 when Shannon doesn't know the secret.
 
@@ -46,7 +47,7 @@ What Shannon tells by itself has an `event`, a `payload` and a `seq`, a number t
 | `swarm_start` | | Starts the swarm last set up on the computer; returns its snapshot |
 | `swarm_stop` | | |
 | `swarm_post` | `to`, `text` | |
-| `swarm_file` | `name` | A board file's text |
+| `swarm_file` | `name` | A board file's text, when it is text (`text` in the board's list says so) |
 | `fetch` | `session`, `path` | Copies a file from the session's folder into the outbox; returns it, ready for `/files/{id}` |
 | `file_remove` | `id` | |
 

@@ -7,11 +7,12 @@
 
 use crate::{
     agent::{Agent, Launch, Output, state_dir},
-    board::{Emit, now},
+    board::{self, Emit, now},
     outbox::{self, Outbox, Sender, Sent},
     store,
     swarm::{Swarm, SwarmConfig, write_private},
 };
+use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +23,9 @@ use std::{
     },
 };
 use tokio::sync::{broadcast, mpsc};
+
+/// The most of a board file's text that is shown (`SHOWN` in Swarm.tsx says so to the person).
+const FILE_SHOWN: usize = 1_000_000;
 
 /// How much of one conversation is kept for phones, in characters of JSON. The oldest events go first.
 const KEPT: usize = 12_000_000;
@@ -402,7 +406,7 @@ impl Hub {
             },
         );
         let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
-        let agent = match Agent::start(&launch, tx) {
+        let agent = match Agent::start(&launch, tx).await {
             Ok(a) => a,
             Err(e) => {
                 self.log.lock().unwrap().sessions.remove(&id);
@@ -573,13 +577,22 @@ impl Hub {
         self.swarm.lock().await.clone()
     }
 
-    pub async fn swarm_file(&self, name: &str) -> Result<String, String> {
+    /// A file on the swarm's board, whatever kind it is.
+    pub async fn board_file(&self, name: &str) -> Result<Bytes, String> {
         self.swarm()
             .await
             .ok_or("No swarm is running.")?
             .board
             .file(name)
             .ok_or_else(|| format!("No file called {name}."))
+    }
+
+    /// The beginning of a board file as text, when it is text.
+    pub async fn swarm_file(&self, name: &str) -> Result<String, String> {
+        let content = self.board_file(name).await?;
+        let text = board::as_text(&content).ok_or("This isn't a text file.")?;
+        // More than anyone reads in a window, and enough to make it slow.
+        Ok(board::beginning(text, FILE_SHOWN).to_string())
     }
 
     /// Copy a file out of a conversation's folder into the outbox, because the person asked for it.

@@ -60,7 +60,7 @@ export function merge(s: SwarmView, since: SwarmView): SwarmView {
 export const inOrder = (agents: BoardAgent[]) => [...agents].sort((a, b) => (a.role === 'coordinator' ? -1 : b.role === 'coordinator' ? 1 : a.seat - b.seat))
 
 /** Each agent's colour (a class, .who-N in styles.css) and its face, by its place in the team. */
-const FACES: Companion[] = ['professor', 'cat', 'snail']
+const FACES: Companion[] = ['professor', 'cat', 'snail', 'armadillo', 'spider', 'shrimp']
 export const faceOf = (at: number): Companion => FACES[Math.max(0, at) % FACES.length]
 export const whoClass = (names: string[], name: string) => (name === 'person' ? 'who-you' : name === 'board' ? 'who-board' : `who-${Math.max(0, names.indexOf(name)) % 6}`)
 /** What to call whoever a message is from or to: `you` is what the person wants to be called. */

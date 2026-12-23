@@ -47,5 +47,11 @@ export function titleOf(text: string): string {
 
 export const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 
+/** A file's size, as in "861 KB". */
+export const fileSize = (n: number) => (n < 1000 ? plural(n, 'byte') : n < 999_500 ? `${Math.round(n / 1000)} KB` : `${(n / 1e6).toFixed(1).replace(/\.0$/, '')} MB`)
+
+/** Pictures, sound and films, which are shown or played rather than read. */
+export const MEDIA = /\.(png|jpe?g|gif|webp|avif|bmp|ico|wav|mp3|ogg|opus|flac|m4a|mp4|webm)$/i
+export const SOUND = /\.(wav|mp3|ogg|opus|flac|m4a)$/i
 /** What the preview can show. */
 export const PREVIEWABLE = /\.(html?|svg|png|jpe?g|gif|webp|pdf)$/i

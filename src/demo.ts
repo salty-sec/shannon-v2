@@ -84,7 +84,7 @@ function team() {
       { id: 6, ts: t - 120, from: 'lead', to: 'builder', text: 'index.html, converting as you type\nPlain HTML, no libraries.', kind: 'task', task: 3 },
     ],
     tasks: [task(1, 'builder', 'units.py, with convert() for length and mass', 'done', '14 tests pass.'), task(2, 'tester', 'Tests for the command line', 'done', 'All 9 pass against cli.py.'), task(3, 'builder', 'index.html, converting as you type', 'doing'), task(4, 'tester', 'Check the page in a browser', 'todo')] as Any[],
-    files: [{ name: 'units.py', by: 'builder', ts: t - 280, size: 1420 }, { name: 'test_cli.py', by: 'tester', ts: t - 300, size: 2210 }, { name: 'index.html', by: 'builder', ts: t - 40, size: 780 }] as Any[],
+    files: [{ name: 'units.py', by: 'builder', ts: t - 280, size: 1420, text: true }, { name: 'test_cli.py', by: 'tester', ts: t - 300, size: 2210, text: true }, { name: 'index.html', by: 'builder', ts: t - 40, size: 780, text: true }, { name: 'sounds/done.wav', by: 'builder', ts: t - 35, size: 88244, text: false }] as Any[],
     activity: { lead: [{ ts: t - 5, what: 'tool', text: 'bash python3 -m unittest -v' }], builder: [{ ts: t - 3, what: 'tool', text: 'write index.html' }], tester: [{ ts: t - 60, what: 'reply', text: 'All 9 pass.' }] },
   }
 }

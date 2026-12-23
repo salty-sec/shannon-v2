@@ -191,6 +191,35 @@ async fn swarm_file(hub: H<'_>, name: String) -> Result<String, String> {
     hub.swarm_file(&name).await
 }
 
+/// Save a board file where the person chooses. Returns where that is, or nothing when they choose nowhere. The window
+/// only names the file: the choosing happens here, so a page can't have anything written behind the person's back.
+#[tauri::command]
+async fn swarm_file_save(
+    window: WebviewWindow,
+    hub: H<'_>,
+    name: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let content = hub.board_file(&name).await?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(name.rsplit('/').next().unwrap_or(&name))
+        .save_file(move |to| {
+            let _ = tx.send(to);
+        });
+    let Some(to) = rx.await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let to = to.into_path().map_err(|e| e.to_string())?;
+    tokio::fs::write(&to, &content)
+        .await
+        .map_err(|e| format!("Couldn't save it: {e}."))?;
+    Ok(Some(to.display().to_string()))
+}
+
 /// Start recording what the person says. The speech server, if it isn't running, is started meanwhile.
 #[tauri::command]
 async fn voice_listen(
@@ -463,6 +492,7 @@ pub fn run() {
             voice_forget,
             voice_check,
             swarm_file,
+            swarm_file_save,
             preview_address,
             glass,
             desktop_dark,

@@ -405,6 +405,7 @@ fn router(link: Arc<Link>, stopped: watch::Receiver<bool>) -> Router {
         .route("/pair", post(pair))
         .route("/live", get(live))
         .route("/files/{id}", get(download))
+        .route("/board/{*name}", get(board_file))
         .layer(middleware::from_fn(guard))
         .with_state(Served { link, stopped })
 }
@@ -459,6 +460,25 @@ async fn download(State(s): State<Served>, Path(id): Path<String>, headers: Head
                 (header::CONTENT_LENGTH, about.size.to_string()),
             ],
             Body::from_stream(tokio_util::io::ReaderStream::new(f)),
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// A file on the swarm's board, whatever kind it is.
+async fn board_file(
+    State(s): State<Served>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if s.link.phone(&headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match s.link.hub.board_file(&name).await {
+        Ok(content) => (
+            [(header::CONTENT_TYPE, "application/octet-stream")],
+            content,
         )
             .into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),

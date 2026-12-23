@@ -147,9 +147,11 @@ async fn a_phone_and_shannon_at_home() {
     let mut phone = Phone::connect(&at, &secret).await.unwrap();
     let state = phone.call("state", json!({})).await.unwrap();
     assert_eq!(state["sessions"], json!([]));
-    let profiles = phone.call("profiles", json!({"host": ""})).await.unwrap();
+    // On this computer, or over a real login (SHANNON_TEST_SSH=user@computer, with the stand-in as `betty` there).
+    let host = std::env::var("SHANNON_TEST_SSH").unwrap_or_default();
+    let profiles = phone.call("profiles", json!({"host": host})).await.unwrap();
     assert_eq!(profiles[0]["name"], "gemma");
-    let start = json!({"cwd": work, "profile": "gemma", "mode": "default", "host": ""});
+    let start = json!({"cwd": work, "profile": "gemma", "mode": "default", "host": host});
     let id = phone.call("start_session", start).await.unwrap();
     phone
         .until("the model", |e, p| {
@@ -226,6 +228,16 @@ async fn a_phone_and_shannon_at_home() {
     assert_eq!(zip["from"], "lead");
     let units = phone.call("swarm_file", json!({"name": "units.py"})).await;
     assert!(units.unwrap().as_str().unwrap().contains("def convert"));
+    // The same file whole, as the phone saves it, and only for a phone that is paired.
+    let whole = |name: &str, secret: &str| {
+        http.get(format!("http://{at}/board/{name}"))
+            .bearer_auth(secret)
+            .send()
+    };
+    assert_eq!(whole("units.py", "guess").await.unwrap().status(), 401);
+    let got = whole("units.py", &secret).await.unwrap();
+    assert!(got.text().await.unwrap().contains("def convert"));
+    assert_eq!(whole("none.py", &secret).await.unwrap().status(), 404);
     let h = phone.call("history", json!({"session": "swarm:builder"}));
     assert!(!h.await.unwrap()["events"].as_array().unwrap().is_empty());
     phone.call("swarm_stop", json!({})).await.unwrap();

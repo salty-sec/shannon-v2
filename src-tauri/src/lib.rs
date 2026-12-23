@@ -29,6 +29,8 @@ mod phone;
 #[cfg(desktop)]
 pub mod preview;
 #[cfg(desktop)]
+pub mod ssh;
+#[cfg(desktop)]
 pub mod store;
 #[cfg(desktop)]
 pub mod swarm;
@@ -67,7 +69,6 @@ pub fn run_phone() {
             phone::phone_retry,
             phone::phone_choose,
             phone::phone_save,
-            phone::phone_save_text,
             phone::phone_open,
             phone::phone_route,
             phone::phone_theme,

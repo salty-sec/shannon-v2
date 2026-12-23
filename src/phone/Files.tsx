@@ -92,6 +92,7 @@ export function Files({ known, saves, setSaves, forget }: { known: Known; saves:
         {board.map((f, i) => {
           const id = `board:${f.name}:${f.ts}`
           const open = id in text
+          const sent = `board/${f.name.split('/').map(encodeURIComponent).join('/')}`
           return (
             <section className="card file" key={f.name} style={{ '--i': known.files.length + i } as React.CSSProperties}>
               <button
@@ -99,7 +100,7 @@ export function Files({ known, saves, setSaves, forget }: { known: Known; saves:
                 aria-expanded={open}
                 onClick={async () => {
                   if (open) return setText(({ [id]: _, ...rest }) => rest)
-                  const t = await home.swarmFile(f.name).catch((e) => String(e))
+                  const t = !f.text ? '' : await home.swarmFile(f.name).catch((e) => String(e))
                   setText((x) => ({ ...x, [id]: t }))
                 }}
               >
@@ -112,9 +113,10 @@ export function Files({ known, saves, setSaves, forget }: { known: Known; saves:
               </button>
               {open && (
                 <>
-                  <pre className="out" dangerouslySetInnerHTML={{ __html: highlight(text[id].slice(0, 40_000), f.name) }} />
+                  {f.text ? <pre className="out" dangerouslySetInnerHTML={{ __html: highlight(text[id].slice(0, 40_000), f.name) }} /> : <p>This isn’t text. Save it, and your phone can open it.</p>}
+                  {saves[id]?.busy && <span className="bar-thin"><i style={{ width: `${got[sent] ?? 4}%` }} /></span>}
                   <div className="ask-row">
-                    <SaveButtons id={id} name={f.name} saves={saves} setSaves={setSaves} get={async () => phone.saveText(f.name, await home.swarmFile(f.name))} />
+                    <SaveButtons id={id} name={f.name} saves={saves} setSaves={setSaves} get={() => phone.save(sent, f.name.split('/').pop()!)} />
                   </div>
                 </>
               )}

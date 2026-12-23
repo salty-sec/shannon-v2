@@ -12,6 +12,7 @@ use crate::{
     board::{self, AgentInfo, Board, Emit, Message, Question},
     files::Folder,
     outbox::{self, Outbox, Sender},
+    ssh,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -71,6 +72,7 @@ board and gives you tasks there.
   assign it to yourself, so the shared task list shows the whole job.
 - The others can't see your folder, and you can't see theirs. Work moves between computers only as board files:
   board_put_file with a `path` sends a file from your folder, and board_get_file with `save_as` saves one into it.
+  Any kind of file goes as it is: code, pictures, sound.
   Neither goes through your context, so never copy a file by reading it and writing it out again.
 - After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
   when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
@@ -134,6 +136,8 @@ pub struct Swarm {
     coordinator: String,
     stall: Duration,
     stop_server: Mutex<Option<oneshot::Sender<()>>>,
+    /// The board's port, forwarded back to it from every other computer.
+    port: u16,
     /// Where each agent works: its computer (None: this one) and folder, for looking at its files.
     places: Mutex<HashMap<String, (Option<String>, String)>>,
     emit: Emit,
@@ -221,6 +225,7 @@ impl Swarm {
             coordinator: coordinator.clone(),
             stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
             stop_server: Mutex::new(Some(stop)),
+            port,
             places: Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
@@ -390,7 +395,7 @@ impl Swarm {
             forward_ports: ports,
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
-        let agent = Agent::start(&launch, tx)?;
+        let agent = Agent::start(&launch, tx).await?;
         self.live.lock().unwrap().insert(
             id.to_string(),
             Live {
@@ -1033,6 +1038,17 @@ impl Swarm {
         if let Some(stop) = self.stop_server.lock().unwrap().take() {
             let _ = stop.send(());
         }
+        // The connections outlive the team, so the way back to its board is taken down by hand.
+        let hosts: BTreeSet<String> = {
+            let places = self.places.lock().unwrap();
+            places.values().filter_map(|(h, _)| h.clone()).collect()
+        };
+        let port = self.port;
+        tauri::async_runtime::spawn(async move {
+            for h in hosts {
+                ssh::unforward(&h, port).await;
+            }
+        });
     }
 }
 

@@ -3,14 +3,14 @@
 // list, the message board (which the person can join), and the files the agents hand each other. An agent's card opens
 // its own conversation, tasks and context beside all that.
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { api, type Activity, type BoardAgent, type BoardMessage, type BoardTask, type SwarmConfig } from '../api'
+import { api, type Activity, type BoardAgent, type BoardFile, type BoardMessage, type BoardTask, type SwarmConfig } from '../api'
 import { useFollow } from '../follow'
-import { PREVIEWABLE, ago, clock, plural } from '../format'
+import { MEDIA, PREVIEWABLE, SOUND, ago, clock, fileSize, plural } from '../format'
 import { highlight } from '../markdown'
 import { settings } from '../settings'
 import { doing, fresh, todosOf, type Conversation } from '../state'
 import { faceOf, inOrder, nameable, naming, unwell, whoClass, type Naming, type SwarmView } from '../team'
-import { saying, ui } from '../ui'
+import { say, saying, ui } from '../ui'
 import { Composer } from './Composer'
 import { Buddy } from './Crew'
 import { Ring, ofMax, percent } from './Gauge'
@@ -150,31 +150,41 @@ export function Tasks({ tasks, names, who }: { tasks: BoardTask[]; names: string
   )
 }
 
-function FileViewer({ name, onClose }: { name: string; onClose: () => void }) {
-  const page = PREVIEWABLE.test(name)
+/** The most of a file's text that is shown (FILE_SHOWN in hub.rs). */
+const SHOWN = 1_000_000
+
+function FileViewer({ file, onClose }: { file: BoardFile; onClose: () => void }) {
+  const { name, ts } = file
+  const media = !file.text && MEDIA.test(name)
+  const page = PREVIEWABLE.test(name) && !media
   const [text, setText] = useState<string | null>(null)
   const [base, setBase] = useState('')
   const [view, setView] = useState<'page' | 'text'>(page ? 'page' : 'text')
+  const framed = media || (page && (view === 'page' || !file.text))
   useEffect(() => {
-    api.swarmFile(name).then(setText, (e) => setText(String(e)))
-    if (page) void saying(api.previewAddress('board').then(setBase))
-  }, [name, page])
+    if (file.text) api.swarmFile(name).then(setText, (e) => setText(String(e)))
+    if (page || media) void saying(api.previewAddress('board').then(setBase))
+  }, [name, ts, file.text, page, media])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   }, [onClose])
+  const save = () => void saying(api.swarmFileSave(name).then((to) => { if (to) say(`Saved as ${to}`, 'good') }))
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal viewer" role="dialog" aria-modal="true" aria-label={name}>
+      <div className={`modal viewer${!media ? '' : SOUND.test(name) ? ' media sound' : ' media'}`} role="dialog" aria-modal="true" aria-label={name}>
         <header>
-          <code>{name}</code>
-          {page && <div className="segmented">{(['page', 'text'] as const).map((v) => <button key={v} aria-checked={view === v} role="radio" onClick={() => setView(v)}>{v === 'page' ? 'Page' : 'Source'}</button>)}</div>}
+          <code>{name}</code> <small>{fileSize(file.size)}</small>
+          {page && file.text && <div className="segmented">{(['page', 'text'] as const).map((v) => <button key={v} aria-checked={view === v} role="radio" onClick={() => setView(v)}>{v === 'page' ? 'Page' : 'Source'}</button>)}</div>}
           <span className="grow" />
-          <button className="btn" onClick={() => void navigator.clipboard.writeText(text ?? '')}>Copy</button>
+          {file.text && file.size <= SHOWN && <button className="btn" onClick={() => void navigator.clipboard.writeText(text ?? '')}>Copy</button>}
+          <button className="btn" onClick={save}>Save…</button>
           <button className="icon-btn" aria-label="Close" onClick={onClose}><IconX size={14} /></button>
         </header>
-        {view === 'page' ? base && <iframe src={base + encodeURIComponent(name)} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock" /> : <pre className="out tall" dangerouslySetInnerHTML={{ __html: highlight(text ?? 'Loading…', name) }} />}
+        {framed ? base && <iframe key={ts} src={base + name.split('/').map(encodeURIComponent).join('/') + (media ? '?show' : '')} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock" />
+          : file.text ? <pre className="out tall" dangerouslySetInnerHTML={{ __html: highlight(text ?? 'Loading…', name) + (file.size > SHOWN ? '\n\n… The rest isn’t shown here. Save the file to read it whole.' : '') }} />
+            : <p className="none"><b>This file isn’t text</b>Save it to open it with another program. The agents can hand it to each other as it is.</p>}
       </div>
     </div>
   )
@@ -301,7 +311,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
               <div className="pane-scroll">
                 {!files.length && <p className="none">Files the agents hand each other show here.</p>}
                 {files.map((f) => (
-                  <button key={f.name} className={`board-file ${whoClass(names, f.by)}`} onClick={() => setFile(f.name)}><code>{f.name}</code><small><b>{who(f.by)}</b>, {ago(f.ts * 1000)}</small></button>
+                  <button key={f.name} className={`board-file ${whoClass(names, f.by)}`} onClick={() => setFile(f.name)}><code>{f.name}</code><small>{fileSize(f.size)} · <b>{who(f.by)}</b>, {ago(f.ts * 1000)}</small></button>
                 ))}
               </div>
             </section>
@@ -338,7 +348,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
           ]} />
       )}
       {chosen && <AgentPanel key={chosen.name} naming={renaming === chosen.name} onNaming={(on) => setRenaming(on ? chosen.name : null)} a={chosen} at={names.indexOf(chosen.name)} c={convs[chosen.session] ?? fresh()} tasks={tasks} onClose={() => setOpen(null)} />}
-      {file && <FileViewer name={file} onClose={() => setFile(null)} />}
+      {file && view.files[file] && <FileViewer key={file} file={view.files[file]} onClose={() => setFile(null)} />}
       {stopping && <Confirm title="Stop the swarm?" body={<p>Every agent stops where it is. The files they made stay in their folders, but the board, with its messages and tasks, is cleared.</p>} action="Stop the swarm" onCancel={() => setStopping(false)} onConfirm={() => (setStopping(false), setOpen(null), onStop())} />}
     </>
   )
