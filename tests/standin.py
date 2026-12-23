@@ -7,8 +7,12 @@
 It answers chat completions the way the self-test needs. Asked anything in a conversation, it says who it was told it is
 working with. Woken as the coordinator of a swarm, it tells the person, on the board, what it read; when the message
 says "for NAME: ...", it gives NAME that task, and when it says "fetch FILE", it saves that board file in its folder.
-Woken with a task as a worker, it marks it done, first putting FILE on the board if the task is "hand over FILE". POSTed
-a recording, it says how long it is and whether there was sound in it.
+Woken with a task as a worker, it marks it done, first putting FILE on the board if the task is "hand over FILE", or
+sending it to the person's phone if it is "send FILE". Told to
+"crash once" it does, partway through its reply; to "hang once", it says nothing any more; to "lose Betty once", it ends
+the Betty that asked (one on the other computer); to "unplug once" or "lock once", it takes the other computer off the
+network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
+it does the task. POSTed a recording, it says how long it is and whether there was sound in it.
 """
 import array
 import json
@@ -17,6 +21,7 @@ import re
 import signal
 import sys
 import tempfile
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -35,15 +40,24 @@ def think(body):
     task = lambda asked: re.search(r"\nTask (\d+):", asked)
     done = lambda asked, note: ("", tool("board_task"), {"id": int(task(asked)[1]), "status": "done", "note": note})
     if last["role"] == "tool":
-        if text(last).startswith("Put "):
+        if text(last).startswith("Task "):
+            return "That is done.", None, None
+        if text(last).startswith(("Put ", "Sent ")):
             return done([text(m) for m in messages if m["role"] == "user"][-1], text(last))
         return f"({text(last)[:200]})", None, None
     asked = text(last)
+    if "You were cut off" in asked and not task(asked):
+        given = [text(m) for m in messages if m["role"] == "user" and task(text(m))]
+        if given:
+            return done(given[-1], "Made it, after all.")
     if "New on the board for you" in asked and tool("board_post"):
         if task(asked):
             file = re.search(r"\bhand over (\S+)", asked)
             if file:
                 return "", tool("board_put_file"), {"path": file[1], "name": file[1]}
+            file = re.search(r"\bsend (\S+)", asked)
+            if file and tool("send_file"):
+                return "", tool("send_file"), {"path": file[1]}
             time.sleep(2)
             return done(asked, "Made it, and checked it.")
         file = re.search(r"\bfetch (\S+)", asked)
@@ -56,6 +70,24 @@ def think(body):
         return "", tool("board_post"), {"to": person[1] if person else "person", "text": "I read:\n\n" + asked}
     name = re.search(r"working with is called (.+)\.", system)
     return f"I am working with {name[1]}." if name else "Nobody told me your name.", None, None
+
+
+def mishap(body):
+    """What is to go wrong with this request, the first time it is asked: crash, hang, lose, unplug, lock or None."""
+    asked = [m for m in body["messages"] if m["role"] == "user"][-1:]
+    what = re.search(r"\nTask \d+:[^\n]*\b(crash|hang|lose|unplug|lock)\b[^\n]* once", json.dumps(asked).replace("\\n", "\n"))
+    home = os.environ.get("SHANNON_TEST")
+    if not what or not home or os.path.exists(f"{home}/did-{what[1]}"):
+        return None
+    open(f"{home}/did-{what[1]}", "w").close()
+    if what[1] == "lose":
+        os.kill(int(open(f"{home}/there/.local/state/shannon-v2/swarm/helper.pid").read()), signal.SIGKILL)
+    if what[1] in ("unplug", "lock"):
+        if what[1] == "lock":
+            open(f"{home}/ssh-locked", "w").close()
+        open(f"{home}/ssh-down", "w").close()
+        threading.Timer(4, os.unlink, [f"{home}/ssh-down"]).start()
+    return what[1]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -83,7 +115,21 @@ class Handler(BaseHTTPRequestHandler):
             sound = array.array("h", body[start + 44 : start + 44 + size])
             loud = max(map(abs, sound), default=0) > 1000
             return self.reply({"text": f"{size / 32000:.0f} seconds of {'talking' if loud else 'quiet'}"})
-        text, tool, args = think(json.loads(body))
+        body = json.loads(body)
+        wrong = mishap(body)
+        if wrong == "crash":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"choices": [{"index": 0, "delta": {"content": "Half a tho"}}]}\n\n')
+            self.wfile.flush()
+            time.sleep(0.5)
+            print("out of memory, as if", flush=True)
+            os._exit(1)
+        if wrong:
+            time.sleep(600)
+        text, tool, args = think(body)
+        body = json.dumps(body)
         delta = {"content": text} if not tool else {"tool_calls": [{"index": 0, "id": f"call_{time.time_ns()}", "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}]}
         usage = {"prompt_tokens": len(body) // 4, "completion_tokens": 12, "total_tokens": len(body) // 4 + 12}
         events = [

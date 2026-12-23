@@ -31,8 +31,10 @@ Around those:
 
 - **Voice input** in every message box, in conversations and in the swarm: press the microphone or Ctrl+M and talk. A
   speech-to-text server of yours writes it down (`docs/voice.md`).
-- **Starting and stopping model servers**, on this computer and the others, for models whose profile says how
-  (`docs/servers.md`).
+- **Looking after model servers**, on this computer and the others: say once how a model is started, and Shannon starts
+  it when it's needed, a swarm's models included, and brings it back when it crashes (`docs/servers.md`). Agents whose
+  computer drops off the network rejoin with their conversation (`docs/swarm.md`). The same guide is in the app, under
+  Ctrl+K, Guide.
 - Your name, if you give one in Settings: the models call you by it. Agents in a swarm have names you choose, too.
 - Earlier conversations from every computer in the sidebar, to read again or carry on.
 - A command palette (Ctrl+K) for everything the app can do.

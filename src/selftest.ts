@@ -1,7 +1,7 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers, voice and files need no real model:
-// tests/run.sh runs them with stand-ins.
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery and away need no
+// real model: tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
 import type { VoiceConfig } from './api'
 import { settings } from './settings'
@@ -21,7 +21,7 @@ async function until<T>(what: string, f: () => T | null | undefined | false, min
   }
 }
 
-const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel)
+const $ = <T extends Element = HTMLElement>(sel: string, within: ParentNode = document) => within.querySelector<T>(sel)
 const $$ = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel))
 const byText = (sel: string, text: string) => $$(sel).find((e) => e.textContent?.trim().startsWith(text))
 const words = (sel: string) => $$(sel).map((e) => e.textContent?.replace(/\s+/g, ' ').trim()).filter(Boolean)
@@ -55,6 +55,8 @@ export interface SelftestOptions {
   stay?: boolean
   /** The speech server for the voice part. */
   speech?: VoiceConfig
+  /** The command that starts the model nobody has said how to start, for the recovery part. */
+  late?: string
 }
 
 export async function selftest(o: SelftestOptions, parts: string) {
@@ -80,6 +82,8 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.speech && wants('names')) await namesPart()
     if (o.speech && wants('files')) await filesPart()
     if (o.speech && wants('voice')) await voicePart(o.speech)
+    if (o.late && wants('recovery')) await recoveryPart(o.late)
+    if (o.late && wants('away')) await awayPart()
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
@@ -338,6 +342,160 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await until('the conversation to say so', () => /Stand-in Two isn’t running/.test(words('.session .not-running').join()), 0.2)
     await check('the conversation says its model isn’t running, and can start it', !!$('.session .not-running [aria-label="Start Stand-in Two"]'))
     await picture('conversation-not-running')
+  }
+
+  // What the two parts about recovery read off the team's cards and the board.
+  function card(name: string) {
+    return $$('.agent-seat').find((a) => $('.agent-name b', a)?.textContent === name)!
+  }
+  function state(name: string) {
+    return $('.state', card(name))?.textContent?.replace(/ ?\d+:\d+$/, '') ?? ''
+  }
+  function board() {
+    return words('.bm').join(' ; ')
+  }
+  /** The button on an agent's card that says this. */
+  function press(name: string, what: string) {
+    return [...card(name).querySelectorAll<HTMLElement>('.agent-fix button')].find((b) => b.textContent === what)
+  }
+  /** Give the helper a piece of work, and see what comes on its card until it is done. */
+  async function work(what: string, minutes = 1, meanwhile?: () => Promise<void>) {
+    const before = $$('.board-task.done').length
+    const seen = new Set<string>()
+    await send(`for helper: ${what}`)
+    const watch = setInterval(() => seen.add(`${state('helper')}: ${$('.agent-now .line', card('helper'))?.textContent}`), 100)
+    try {
+      await meanwhile?.()
+      await until(`"${what}" to be done`, () => $$('.board-task.done').length > before, minutes)
+    } finally {
+      clearInterval(watch)
+    }
+    await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
+    return [...seen].join(' | ')
+  }
+  /** Messages from the board that went to the agents, not just to the person. */
+  function told() {
+    return $$('.bm.system:not(.note)').length
+  }
+  async function stopSwarm() {
+    byText('.bar .btn', 'Stop the swarm')!.click()
+    ;(await until('the question', () => $<HTMLElement>('.modal .btn.danger'), 0.2)).click()
+    await until('the swarm to stop', () => $('.swarm-setup'), 0.5)
+  }
+
+  /** A swarm whose models are off, one that nobody has said how to start, one that crashes and one that hangs. */
+  async function recoveryPart(command: string) {
+    await running('Stand-in Two')
+    byText('.side-item', 'Swarm')!.click()
+    await until('how the models are', () => $$('.server-line').length === 3, 0.5)
+    await check('the cards say which models will start, and which can’t', /^Will start ?Start now,Will start ?Start now,Off ?Set up$/.test(words('.server-line').join()), words('.server-line').join())
+    await check('and what that means is said once', /starts Stand-in One and Stand-in Far with the team/.test(words('.notes').join()) && /late’s model is off, and Shannon doesn’t know how to start it/.test(words('.notes').join()), words('.notes li').join(' | '))
+    await picture('team-models-off')
+    fill($<HTMLTextAreaElement>('.swarm-setup textarea')!, 'for helper: write a haiku')
+    await sleep(100)
+    enter($('.swarm-setup textarea')!)
+    const ask = await until('the question', () => $('[role=alertdialog]'), 0.2)
+    await check('another model running there is asked about first', /Stand-in Two is running on Here, and Stand-in One starts there/.test(ask.textContent ?? ''), ask.textContent ?? '')
+    await picture('make-room')
+    byText('.modal-actions .btn', 'Cancel')!.click()
+    await sleep(500)
+    await check('without an answer nothing starts, and the task is kept', $<HTMLTextAreaElement>('.swarm-setup textarea')?.value === 'for helper: write a haiku')
+    enter($('.swarm-setup textarea')!)
+    ;(await until('the question', () => byText('.modal-actions .btn', 'Stop Stand-in Two first'), 0.2)).click()
+    await until('the team', () => $$('.agent').length === 3, 0.5)
+    await until('a model starting', () => /Starting the model|Starting its model/i.test(words('.agent-now').join()), 0.2)
+    await picture('models-starting')
+    await until('the first task to be done', () => $$('.board-task.done').length === 1, 1)
+    await check('the team starts its models by itself', state('helper') !== 'starting' && state('lead') !== 'starting', words('.agent .state').join())
+
+    // The one nobody has said how to start: say it from its card.
+    await until('late to be in trouble', () => press('late', 'Set up starting'), 0.5)
+    await picture('nobody-said-how')
+    press('late', 'Set up starting')!.click()
+    fill(await until('the form', () => $<HTMLTextAreaElement>('.server-setup textarea'), 0.2), command)
+    await sleep(200)
+    await picture('set-up')
+    byText('.server-setup .btn', 'Save and start')!.click()
+    await until('late to be free', () => state('late') === 'free', 0.5)
+    await check('said once, the model starts and its agent joins', /late is here now, and ready for work/.test(board()), words('.bm.system').join(' | '))
+
+    // Its model server crashes, halfway through a reply.
+    const before = told()
+    const seen = await work('crash once', 1)
+    await check('a crash mends itself, and only the person hears of it', /coming back: Starting its model/.test(seen) && /helper’s model server stopped/.test(board()) && told() === before, seen)
+    $$('.agent')[1].click()
+    await until('its conversation', () => $('.agent-panel .transcript'), 0.2)
+    await check('the piece from before the crash is gone from its conversation', !/Half a tho/.test($('.agent-panel .transcript')!.textContent ?? '') && /model server is ready/.test($('.agent-panel .transcript')!.textContent ?? ''), words('.agent-panel .notice').join(' | '))
+    await picture('after-a-crash')
+    $<HTMLElement>('.agent-panel [aria-label=Close]')!.click()
+
+    // It hangs: the turn is ended by hand, and begun again.
+    let stalled = ''
+    await work('hang once', 0.4, async () => {
+      const go = await until('the way to get it going', () => press('helper', 'Get it going'), 0.9)
+      stalled = state('helper')
+      go.click()
+    })
+    await check('a stalled one gets going with a press', stalled === 'stalled' && /was stuck. Its turn is started again/.test(board()), `${stalled}; ${words('.bm.system').at(-1)}`)
+
+    await stopSwarm()
+    byText('.side-item', 'Home')!.click()
+    await until('the models', () => labelled('Stop Stand-in One') && labelled('Stop Stand-in Far') && labelled('Stop Stand-in Late'), 0.5)
+    await check('the models it started run on', true)
+  }
+
+  /** An agent, its computer and its model that go away, and come back. */
+  async function awayPart() {
+    byText('.side-item', 'Swarm')!.click()
+    await until('how the models are', () => $$('.server-line').length === 3, 0.5)
+    byText('.composer .btn', 'Start without')!.click()
+    await until('the team to be free', () => $$('.agent').length === 3 && state('lead') === 'free' && state('helper') === 'free', 0.5)
+
+    // Its Betty is killed.
+    let seen = await work('lose Betty once', 1)
+    await check('an agent whose Betty was killed carries on', /coming back: Its Betty/.test(seen) && /Made it, after all/.test($('.tasks-pane')!.textContent ?? ''), seen)
+
+    // Its computer drops off the network, and comes back.
+    seen = await work('unplug once', 1, async () => {
+      await until('the computer to be missed', () => /can’t be reached/.test(card('helper').textContent ?? ''), 0.3)
+      await picture('computer-gone')
+    })
+    await check('one whose computer was gone for a while rejoins', /coming back: Its computer can’t be reached/.test(seen), seen)
+
+    // The same, and then it wants a password: only a press of the button asks for that.
+    let before = told()
+    seen = await work('lock once', 1, async () => {
+      const sign = await until('the way to sign in', () => press('helper', 'Sign in'), 0.5)
+      await picture('sign-in')
+      await check('the coordinator is told not to wait, and what was left', told() === before + 1 && /computer can't be reached[^]*It had this task/.test(words('.bm.system').at(-1) ?? ''), words('.bm.system').at(-1))
+      sign.click()
+    })
+    await check('the coordinator hears that it is back, with the task it still has', /helper is back, and remembers [^;]*It carries on with \d+ \(lock once\)/.test(board()), words('.bm.system').at(-1))
+
+    // The way to send the person's phone a file is new with every connection, and works on this one too.
+    seen = await work('send report.bin', 1)
+    await check('after all that, it can still send a file to the phone', /Sent report\.bin \(300000 bytes\)/.test($('.tasks-pane')!.textContent ?? ''), seen)
+
+    // A model that a person stopped isn't started behind their back, but is found when it runs again.
+    byText('.side-item', 'Home')!.click()
+    ;(await until('Stop', () => labelled('Stop Stand-in Far'), 0.5)).click()
+    ;(await until('the question', () => byText('.modal-actions .btn', 'Stop Stand-in Far'), 0.2)).click()
+    await until('it to stop', () => labelled('Start Stand-in Far'), 0.5)
+    byText('.side-item', 'Swarm')!.click()
+    await until('the board', () => $('.messages-pane textarea'), 0.5)
+    before = $$('.board-task.done').length
+    await send('for helper: write another haiku')
+    await until('helper to be in trouble', () => press('helper', 'Try again'), 0.5)
+    await check('a model the person stopped stays stopped', state('helper') === 'in trouble', card('helper').title || $('.agent-now', card('helper'))?.textContent || '')
+    await picture('stopped-by-you')
+    byText('.side-item', 'Home')!.click()
+    ;(await until('Start', () => labelled('Start Stand-in Far'), 0.5)).click()
+    await until('it to run', () => labelled('Stop Stand-in Far'), 0.5)
+    byText('.side-item', 'Swarm')!.click()
+    await until('the task to be done after all', () => $$('.board-task.done').length > before, 0.6)
+    await check('started again from Home, its agent goes on by itself', true)
+
+    await stopSwarm()
   }
 
   async function filesPart() {

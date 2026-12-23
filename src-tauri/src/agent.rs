@@ -26,8 +26,10 @@ pub struct Launch {
     pub profile: String,
     /// More arguments for `betty ask`.
     pub args: Vec<String>,
-    /// Ports on this computer that Betty, on another computer, should reach at the same port numbers there.
-    pub forward_ports: Vec<u16>,
+    /// Something to do in the shell on another computer right before Betty starts there (ending in `&&`).
+    pub before: String,
+    /// Never ask for a password on the way there.
+    pub quiet: bool,
 }
 
 /// What a running Betty process says, line by line, and when it ends.
@@ -251,20 +253,13 @@ impl Agent {
                 c
             }
             Some(host) => {
-                ssh::connect(host, false).await?;
-                let mut c = ssh::command(host, false);
-                for p in &launch.forward_ports {
-                    c.args([
-                        "-R",
-                        &format!("127.0.0.1:{p}:127.0.0.1:{p}"),
-                        "-o",
-                        "ExitOnForwardFailure=no",
-                    ]);
-                }
+                ssh::connect(host, launch.quiet).await?;
+                let mut c = ssh::command(host, launch.quiet);
                 let dir = remote_dir(&launch.cwd);
                 let line = format!(
-                    "{REMOTE_PATH} cd {} && exec betty {}",
+                    "{REMOTE_PATH} cd {} && {}exec betty {}",
                     dir,
+                    launch.before,
                     words
                         .iter()
                         .map(|w| sh_quote(w))

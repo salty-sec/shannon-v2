@@ -74,4 +74,4 @@ export const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]
 export const nameable = (typed: string) => typed.replace(/[^\p{L}\p{N} \-_.'’]/gu, '').replace(/^\s+/, '').slice(0, 32)
 
 /** Not well: its friends know not to wait for it. */
-export const unwell = (a: BoardAgent) => a.status === 'down' || a.status === 'error' || a.status === 'stalled'
+export const unwell = (a: Pick<BoardAgent, 'status'>) => a.status === 'down' || a.status === 'error' || a.status === 'stalled'

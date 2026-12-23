@@ -9,7 +9,7 @@ use crate::{
     agent::{Agent, Launch, Output, state_dir},
     board::{self, Emit, now},
     outbox::{self, Outbox, Sender, Sent},
-    store,
+    ssh, store,
     swarm::{Swarm, SwarmConfig, write_private},
 };
 use axum::body::Bytes;
@@ -366,9 +366,12 @@ impl Hub {
                 format!("The person you're working with is called {}.", p.trim()),
             ]);
         }
-        let mut forward_ports = Vec::new();
         if self.sending.load(Ordering::SeqCst) {
-            let port = self.outbox.serve().await?;
+            let mut port = self.outbox.serve().await?;
+            if let Some(h) = &host {
+                ssh::connect(h, false).await?;
+                port = ssh::open_way_back(h, port).await?;
+            }
             let key = self.outbox.allow(Sender {
                 from: title.clone(),
                 session: id.clone(),
@@ -379,14 +382,14 @@ impl Hub {
                 .settings_file(&id, host.as_deref(), &outbox::settings(port, &key))
                 .await?;
             args.extend(["--settings".to_string(), path]);
-            forward_ports.push(port);
         }
         let launch = Launch {
             host: host.clone(),
             cwd: s.cwd.clone(),
             profile: s.profile.clone(),
             args,
-            forward_ports,
+            before: String::new(),
+            quiet: false,
         };
         let summary = Summary {
             id: id.clone(),

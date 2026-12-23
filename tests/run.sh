@@ -3,13 +3,15 @@
 # (cargo build in src-tauri), the interface's server (npm run dev), Python 3, and Betty.
 #
 #   tests/run.sh                     everything, each part in a window of its own, at once
-#   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping), voice, or
-#                                    files (a sound handed from one agent to another)
+#   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping), voice, files
+#                                    (a sound handed from one agent to another), recovery (a swarm whose models are off,
+#                                    then one that crashes, and one that hangs), or away (an agent, its computer and its
+#                                    model that go away and come back)
 #   PICTURES=folder tests/run.sh     with pictures of the screens
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files)
+parts=(names servers voice files recovery away)
 
 if [ $# = 0 ]; then
     pids=()
@@ -22,19 +24,21 @@ fi
 # Each part has its own ports, settings and folders.
 port=18400
 for part in "${parts[@]}"; do port=$((port + 10)); [ "$part" = "$1" ] && break; done
-one=$((port + 1)) two=$((port + 2)) speech=$((port + 3))
+one=$((port + 1)) two=$((port + 2)) speech=$((port + 3)) far=$((port + 4)) late=$((port + 5))
 work=$(mktemp -d "${TMPDIR:-/tmp}/shannon-test.XXXXXX")
 cleanup() {
-    for p in $one $two $speech; do python3 "$here/standin.py" $p --stop 2> /dev/null || true; done
+    for p in $one $two $speech $far $late; do python3 "$here/standin.py" $p --stop 2> /dev/null || true; done
     rm -rf "$work"
 }
 trap cleanup EXIT
 export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_DATA_HOME=$work/data
 mkdir -p "$XDG_CONFIG_HOME/betty/profiles" "$XDG_CONFIG_HOME/shannon-v2" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$work/folder"
 
+export SHANNON_TEST=$work
+profiles=$XDG_CONFIG_HOME/betty/profiles
 profile() {   # file, name, port, the command that starts it
     printf 'name = "%s"\napi = "chat"\nbase_url = "http://127.0.0.1:%s/v1"\ncontext = 65536\nretries = 0\n\n[server]\nhealth = "/health"\nstart_timeout = 20\nstart = "%s"\n' \
-        "$2" "$3" "$4" > "$XDG_CONFIG_HOME/betty/profiles/$1.toml"
+        "$2" "$3" "$4" > "$profiles/$1.toml"
 }
 profile one "Stand-in One" $one "exec python3 '$here/standin.py' $one"
 profile two "Stand-in Two" $two "exec python3 '$here/standin.py' $two"
@@ -51,13 +55,42 @@ cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
   {"name": "lead", "role": "coordinator", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/lead", "model": ""},
   {"name": "helper", "role": "worker", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/helper", "model": ""}]}
 JSON
+if [ "$1" = recovery ] || [ "$1" = away ]; then
+    # Another computer (tests/bin/ssh), with a model of its own, and one here that nobody has said how to start.
+    mkdir -p "$work/there/.local/bin"
+    ln -s "$(command -v "${SHANNON_BETTY:-betty}")" "$work/there/.local/bin/betty"
+    printf 'name = "Stand-in Late"\napi = "chat"\nbase_url = "http://127.0.0.1:%s/v1"\ncontext = 65536\nretries = 0\n' $late > "$profiles/late.toml"
+    profiles=$work/there/.config/betty/profiles
+    mkdir -p "$profiles"
+    profile far "Stand-in Far" $far "exec python3 '$here/standin.py' $far"
+    cat > "$XDG_CONFIG_HOME/shannon-v2/settings.json" << JSON
+{"machines": [{"name": "Here", "host": ""}, {"name": "There", "host": "you@there"}], "notify": false, "sound": false}
+JSON
+    cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
+{"stall_minutes": 0.5, "agents": [
+  {"name": "lead", "role": "coordinator", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/lead", "model": ""},
+  {"name": "helper", "role": "worker", "host": "you@there", "machine": "There", "profile": "far", "workdir": "~/helper", "model": ""},
+  {"name": "late", "role": "worker", "host": "", "machine": "Here", "profile": "late", "workdir": "$work/late", "model": ""}]}
+JSON
+fi
+if [ "$1" = away ]; then
+    # With the phone link on, agents can send files to a phone.
+    echo "{\"enabled\": true, \"bind\": \"127.0.0.1\", \"port\": $((port + 6))}" > "$XDG_CONFIG_HOME/shannon-v2/phone-link.json"
+    mkdir -p "$work/there/helper"
+    head -c 300000 /dev/urandom > "$work/there/helper/report.bin"
+fi
 cat > "$XDG_CONFIG_HOME/shannon-v2/selftest.json" << JSON
 {"model": "Stand-in One", "folder": "$work/folder", "swarmTask": "", "pictures": "${PICTURES:-}",
- "speech": {"url": "http://127.0.0.1:$speech", "start": "exec python3 '$here/standin.py' $speech", "stop": "", "model": ""}}
+ "speech": {"url": "http://127.0.0.1:$speech", "start": "exec python3 '$here/standin.py' $speech", "stop": "", "model": ""},
+ "late": "exec python3 '$here/standin.py' $late"}
 JSON
 python3 "$here/handover.py" make "$work/helper/high"
 PATH=$here/bin:$PATH SHANNON_SELFTEST=$1 "${SHANNON:-../src-tauri/target/debug/shannon}"
 if [ "$1" = files ]; then python3 "$here/handover.py" same "$work/helper/high" "$work/lead/high"; fi
+if [ "$1" = away ]; then
+    cmp "$work/there/helper/report.bin" "$XDG_STATE_HOME"/shannon-v2/outbox/*/file || { echo "FAIL the file for the phone"; exit 1; }
+    echo "[selftest] PASS the file for the phone is the file that was sent, byte for byte"
+fi
 # What Shannon started, it stops: its speech server.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     curl -s -o /dev/null -m 1 "http://127.0.0.1:$speech/health" || exit 0

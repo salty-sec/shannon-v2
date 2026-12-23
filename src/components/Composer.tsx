@@ -61,7 +61,8 @@ export function Composer({ busy = false, disabled = false, placeholder, sees = f
   autoFocus?: boolean
   /** Words to start from; a new object puts them in again. */
   draft?: { text: string }
-  onSend: (text: string, pictures: Picture[]) => void
+  /** Answering false (later, too) puts the words back: they weren't taken. */
+  onSend: (text: string, pictures: Picture[]) => void | Promise<boolean>
   onCommand?: (text: string) => void
   onStop?: () => void
 }) {
@@ -129,7 +130,7 @@ export function Composer({ busy = false, disabled = false, placeholder, sees = f
     const t = text.trim()
     if (disabled || (!t && !pictures.length)) return
     if (onCommand && /^\/[a-z]+(\s|$)/.test(t)) onCommand(t)
-    else onSend(t, pictures)
+    else void onSend(t, pictures)?.then((taken) => taken || setText((now) => now || t))
     setText('')
     setPictures([])
   }

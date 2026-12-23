@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""A stand-in for ssh in the self-test's recovery part: every host is the folder $SHANNON_TEST/there, as another
+computer's home. Files in $SHANNON_TEST make it a bad connection: while `ssh-down` is there, the other computer can't be
+reached and what runs over the connection is cut off; with `ssh-locked`, it wants a password (which a login that may
+ask for one always knows)."""
+import os
+import subprocess
+import sys
+import threading
+import time
+
+test = os.environ["SHANNON_TEST"]
+down, locked = (lambda: os.path.exists(f"{test}/ssh-down")), (lambda: os.path.exists(f"{test}/ssh-locked"))
+options, word, back, args = {}, None, None, sys.argv[1:]
+while args and args[0].startswith("-") and args[0] != "--":
+    flag = args.pop(0)
+    if flag == "-o":
+        name, value = args.pop(0).split("=", 1)
+        options[name] = value
+    elif flag == "-O":
+        word = args.pop(0)
+    elif flag == "-R":
+        back = args.pop(0)
+host, command = args[0], " ".join(a for a in args[1:] if a != "--")
+socket = options["ControlPath"]
+
+
+def refuse(why):
+    if os.path.exists(socket):
+        os.unlink(socket)
+    print(why, file=sys.stderr, flush=True)
+    os._exit(255)
+
+
+if word:
+    if down() or not os.path.exists(socket):
+        refuse(f"Control socket connect({socket}): No such file or directory")
+    if word == "forward":
+        print(back.rsplit(":", 1)[1])
+    sys.exit()
+if down():
+    refuse(f"ssh: connect to host {host} port 22: No route to host")
+if not os.path.exists(socket):
+    if locked() and options.get("BatchMode") == "yes":
+        refuse(f"{host}: Permission denied (publickey,password).")
+    if locked():
+        os.unlink(f"{test}/ssh-locked")
+    open(socket, "w").close()
+if not command:
+    sys.exit()
+
+env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")} | {"HOME": f"{test}/there"}
+there = subprocess.Popen(["sh", "-c", command], env=env, cwd=f"{test}/there", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+
+
+def pass_on(source, to):
+    try:
+        while piece := os.read(source.fileno(), 65536):
+            to.write(piece)
+            to.flush()
+    except (BrokenPipeError, ValueError):
+        pass
+    if to is there.stdin:
+        to.close()
+
+
+threading.Thread(target=pass_on, args=(sys.stdin.buffer, there.stdin), daemon=True).start()
+said = [threading.Thread(target=pass_on, args=pair, daemon=True) for pair in ((there.stdout, sys.stdout.buffer), (there.stderr, sys.stderr.buffer))]
+for t in said:
+    t.start()
+while there.poll() is None:
+    if down():
+        refuse(f"Connection to {host} closed by remote host.")
+    time.sleep(0.05)
+for t in said:
+    t.join()
+# What a signal ended has no exit code, and ssh says 255.
+os._exit(there.returncode if there.returncode >= 0 else 255)
