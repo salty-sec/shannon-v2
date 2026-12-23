@@ -11,9 +11,9 @@
 //! through the VPN, which encrypts it.
 
 use crate::{
-    agent::{profiles, state_dir},
+    agent::state_dir,
     hub::{Hub, Pushed, Start},
-    store,
+    machines, store,
     swarm::{SwarmConfig, write_private},
 };
 use axum::{
@@ -652,13 +652,8 @@ async fn call(hub: &Arc<Hub>, method: &str, params: Value) -> Result<Value, Stri
                                    "palette": s["look"]["palette"], "machines": s["machines"]});
             Ok(v)
         }
-        "profiles" => {
-            profiles(
-                Some(p.host.as_str()).filter(|h| !h.trim().is_empty()),
-                false,
-            )
-            .await
-        }
+        // Quietly: a password prompt would come up on the computer, where nobody may be sitting.
+        "profiles" => machines::status(Some(p.host.trim()).filter(|h| !h.is_empty()), false).await,
         "send" => hub.send(&p.session, p.message).await.map(|()| Value::Null),
         "stop_session" => {
             hub.stop(&p.session).await;

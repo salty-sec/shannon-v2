@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
@@ -13,6 +14,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
@@ -49,6 +51,16 @@ class NewsArgs {
   lateinit var title: String
   lateinit var text: String
   lateinit var route: String
+}
+
+@InvokeArg
+class LinkArgs {
+  lateinit var url: String
+}
+
+@InvokeArg
+class WhatArgs {
+  lateinit var what: String
 }
 
 @InvokeArg
@@ -128,6 +140,38 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     } catch (e: ActivityNotFoundException) {
       invoke.reject("No app on this phone opens this kind of file. You can still share it.")
     }
+  }
+
+  @Command
+  fun link(invoke: Invoke) {
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(invoke.parseArgs(LinkArgs::class.java).url)))
+      invoke.resolve()
+    } catch (e: ActivityNotFoundException) {
+      invoke.reject("No app on this phone opens web pages.")
+    }
+  }
+
+  /** Dark or light for this app alone, or as the phone is set. Android remembers it, also for the opening screen. */
+  @Command
+  fun theme(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val mode = when (invoke.parseArgs(WhatArgs::class.java).what) {
+        "dark" -> UiModeManager.MODE_NIGHT_YES
+        "light" -> UiModeManager.MODE_NIGHT_NO
+        else -> UiModeManager.MODE_NIGHT_AUTO
+      }
+      activity.getSystemService(UiModeManager::class.java).setApplicationNightMode(mode)
+    }
+    invoke.resolve()
+  }
+
+  /** A tick under the finger, as strong as the phone's own touch feedback is set. */
+  @Command
+  fun feel(invoke: Invoke) {
+    val what = if (invoke.parseArgs(WhatArgs::class.java).what == "done") HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
+    activity.runOnUiThread { activity.window.decorView.performHapticFeedback(what) }
+    invoke.resolve()
   }
 
   private fun typeOf(name: String): String {

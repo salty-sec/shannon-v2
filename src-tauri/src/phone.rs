@@ -779,6 +779,28 @@ pub async fn phone_open(
     device::open(&phone.app, &uri, &name, share).await
 }
 
+/// Open a web page in the phone's browser (a link in a reply). The desktop's command has the same name, since both
+/// interfaces show replies the same way.
+#[tauri::command]
+pub async fn open_link(phone: PhoneState<'_>, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web addresses are opened.".into());
+    }
+    device::link(&phone.app, &url).await
+}
+
+/// Dark, light, or as the phone is set (auto).
+#[tauri::command]
+pub fn phone_theme(phone: PhoneState<'_>, theme: String) {
+    device::theme(&phone.app, &theme);
+}
+
+/// A tick under the finger: `tick` for a choice, `done` for something sent or answered.
+#[tauri::command]
+pub fn phone_feel(phone: PhoneState<'_>, what: String) {
+    device::feel(&phone.app, &what);
+}
+
 /// The screen a tapped notification asked for, once.
 #[tauri::command]
 pub async fn phone_route(phone: PhoneState<'_>) -> Result<Option<String>, String> {

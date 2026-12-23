@@ -70,6 +70,9 @@ pub fn run_phone() {
             phone::phone_save_text,
             phone::phone_open,
             phone::phone_route,
+            phone::phone_theme,
+            phone::phone_feel,
+            phone::open_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Shannon");

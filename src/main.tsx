@@ -9,13 +9,16 @@ const tauri = '__TAURI_INTERNALS__' in window
 async function boot(): Promise<ComponentType> {
   // Outside Tauri (an ordinary browser, while developing), demo mode stands in for the back end.
   if (import.meta.env.DEV && !tauri) {
-    const { startDemo } = await import('./demo')
-    startDemo()
+    // `?phone` shows the phone's interface.
+    if (new URLSearchParams(location.search).has('phone')) (await import('./phone/demo')).startPhoneDemo()
+    else (await import('./demo')).startDemo()
   }
   const { invoke } = await import('@tauri-apps/api/core')
   // The phone's back end (on Android, or `shannon phone-preview`) says so by knowing this command.
   if (await invoke('phone_state').then(Boolean, () => false)) {
+    await import('./styles.css')
     await import('./phone/phone.css')
+    ;(await import('./phone/look')).startLook()
     return (await import('./phone/App')).default
   }
   // SHANNON_SELFTEST=1 (or =window, =conversation, =history, =swarm, or several with commas): the app drives itself through its

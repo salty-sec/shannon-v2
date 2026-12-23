@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BettyEvent, Summary, SwarmConfig } from '../api'
 import { apply, fresh, type Conversation } from '../state'
 import { fromSnapshot, noSwarm, swarmApply, type SwarmView } from '../team'
+import { settings } from '../settings'
+import { wear } from './look'
 import { home, onPush, onStatus, phone, type HomeState, type LinkStatus, type Push, type SentFile } from './link'
 
 export interface Known {
@@ -65,6 +67,8 @@ export function useHome(open: string | null) {
       const s = await home.state()
       if (reading.current !== mine) return
       reading.current = null
+      wear(s.settings)
+      if (s.settings?.machines?.length) settings.set((x) => ({ ...x, machines: s.settings!.machines! }))
       setKnown(mine.filter((p) => 'seq' in p && p.seq > s.seq).reduce(change, read(s)))
     } catch {
       // The connection went; connecting again reads it anew.

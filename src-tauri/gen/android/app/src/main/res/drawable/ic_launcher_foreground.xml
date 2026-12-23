@@ -1,3 +1,33 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M31,54 Q42.5,30 54,54 T77,54" android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" />
+<!-- Shannon's icon, as on the desktop (src-tauri/icons): a ring that glows from cyan to amber. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54,14 a40,40 0 1,1 -0.01,0 z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="38" android:gradientRadius="30">
+                <item android:offset="0" android:color="#665CD0E6" />
+                <item android:offset="0.55" android:color="#2E5CD0E6" />
+                <item android:offset="1" android:color="#005CD0E6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,14 a40,40 0 1,1 -0.01,0 z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="70" android:gradientRadius="30">
+                <item android:offset="0" android:color="#66F2B24C" />
+                <item android:offset="0.55" android:color="#2EF2B24C" />
+                <item android:offset="1" android:color="#00F2B24C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- The dark middle, which the glow only reaches into. -->
+    <path android:pathData="M54,40 a14,14 0 1,1 -0.01,0 z" android:fillColor="#990E1014" />
+    <path android:pathData="M54,36 a18,18 0 1,1 -0.01,0 z" android:strokeWidth="8.5" android:strokeAlpha="0.28">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="54" android:startY="34" android:endX="54" android:endY="74" android:startColor="#5CD0E6" android:endColor="#F2B24C" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,36 a18,18 0 1,1 -0.01,0 z" android:strokeWidth="5.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="54" android:startY="34" android:endX="54" android:endY="74" android:startColor="#5CD0E6" android:endColor="#F2B24C" />
+        </aapt:attr>
+    </path>
 </vector>
