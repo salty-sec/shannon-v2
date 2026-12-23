@@ -99,10 +99,10 @@ def nodes():
 
 
 def find(words, seconds=30, kind=None, again=None):
-    """Wait for some words. `again` opens the same screen anew every fifteen seconds: Android's web view sometimes keeps an
+    """Wait for some words. `again` opens the same screen anew every half minute: Android's web view sometimes keeps an
     old account of a page (src/phone/findable.ts), and then what was added to it can't be found."""
     end = time.time() + seconds
-    nudge = time.time() + 15
+    nudge = time.time() + 30
     seen = []
     while time.time() < end:
         seen = nodes()
@@ -116,7 +116,7 @@ def find(words, seconds=30, kind=None, again=None):
                     return n
         if again and time.time() > nudge:
             again()
-            nudge = time.time() + 15
+            nudge = time.time() + 30
         time.sleep(0.4)
     picture("lost")
     raise SystemExit(f"never saw {words!r}; there was: {[n[0] for n in seen]}\n{adb('logcat', '-d', '-t', '300')}")
@@ -180,12 +180,10 @@ def allow():
 
 
 def reopen(title):
-    """Leave a conversation and open it again."""
-    back()
-    if not any(n[0] == "Home" for n in nodes()):
-        time.sleep(2)
-        back()
-    tap("Home")
+    """Leave a conversation and open it again: put the app away, and come back to its first screen."""
+    shell("input keyevent HOME")
+    time.sleep(1.5)
+    shell(f"am start -W -n {APP}/.MainActivity --es route '#/'")
     tap(title)
 
 
@@ -200,7 +198,7 @@ def main():
     work.mkdir()
     env = {**os.environ, "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "state"), "SHANNON_BETTY": str(HERE / "stand-in-betty.py"),
            # Slow enough that the swarm is still at work when the app is put away.
-           "STAND_IN_PACE": "7"}
+           "STAND_IN_PACE": "5"}
     config = root / "config/shannon-v2"
     config.mkdir(parents=True)
     agents = [("lead", "coordinator", "gemma", "Gemma 4 27B", "workstation"), ("builder", "worker", "qwen", "Qwen 3 32B", "laptop"), ("tester", "worker", "qwen", "Qwen 3 32B", "mini-pc")]
