@@ -8,13 +8,14 @@ import type { Picture } from './components/Composer'
 import { Home, type Start } from './components/Home'
 import { Confirm } from './components/Menu'
 import { Panel } from './components/Panel'
-import { ServerQuestion } from './components/Servers'
+import { Guide } from './components/Guide'
+import { RoomQuestion, ServerQuestion, ServerSetup } from './components/Servers'
 import { SessionView, type SessionMeta } from './components/SessionView'
 import { Settings } from './components/Settings'
 import { Sidebar, type SavedHere } from './components/Sidebar'
 import { Swarm } from './components/Swarm'
 import { Edges, TitleBar } from './components/TitleBar'
-import { IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconSidebar, IconSwarm, IconX } from './components/icons'
+import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconSidebar, IconSwarm, IconX } from './components/icons'
 import { ago, titleOf } from './format'
 import { look, machines, pick } from './machines'
 import { changeLook, machineName, settings } from './settings'
@@ -22,7 +23,7 @@ import { using, wantStart, wantStop } from './servers'
 import { chime } from './sound'
 import { answered, apply, fresh, fromLog, type Conversation } from './state'
 import { fromSnapshot, merge, naming, noSwarm, swarmApply, type SwarmView } from './team'
-import { dismiss, openPanel, openSettings, say, ui } from './ui'
+import { openGuide, dismiss, openPanel, openSettings, say, ui } from './ui'
 
 /** Get the person's attention, when Shannon isn't what they're looking at. */
 function call(title: string, body: string) {
@@ -291,6 +292,7 @@ export default function App() {
     list.push(
       { id: 'settings', group: 'Shannon', title: 'Settings', keys: ['Ctrl', ','], icon: <IconGear size={15} />, keywords: 'preferences options', run: () => openSettings('look') },
       { id: 'you', group: 'Shannon', title: 'You and your voice', icon: <IconMic size={15} />, keywords: 'name called microphone speech dictate talk', run: () => openSettings('you') },
+      { id: 'guide', group: 'Shannon', title: 'Guide', icon: <IconNote size={15} />, keywords: 'help docs manual how documentation model server swarm crash', run: () => openGuide('servers') },
       { id: 'computers', group: 'Shannon', title: 'Computers and models', icon: <IconGear size={15} />, keywords: 'ssh add machine server', run: () => openSettings('computers') },
       { id: 'sidebar', group: 'Shannon', title: ui.sidebar.get() ? 'Hide the sidebar' : 'Show the sidebar', keys: ['Ctrl', 'B'], icon: <IconSidebar size={15} />, run: () => ui.sidebar.set(!ui.sidebar.get()) },
     )
@@ -351,7 +353,10 @@ export default function App() {
         )}
       </div>
       {dialog === 'settings' && <Settings />}
+      <ServerSetup />
       <ServerQuestion />
+      <RoomQuestion />
+      <Guide />
       {dialog === 'commands' && <CommandPalette commands={commands} onClose={() => ui.dialog.set(null)} />}
       {missing && (
         <Confirm title="Make this folder?" action="Make it and start" danger={false} onCancel={() => setMissing(null)} onConfirm={() => (setMissing(null), missing.go())}

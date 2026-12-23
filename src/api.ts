@@ -20,8 +20,8 @@ export interface Profile {
   error?: string
   /** Its server answered when asked: null when it's out on the internet, and wasn't asked. */
   up?: boolean | null
-  /** How its server is looked after, when Betty can start or stop it. */
-  server?: { start: boolean; stop: boolean } | null
+  /** How its server is looked after, when Betty can start or stop it, and the commands that do it. */
+  server?: { start: boolean; stop: boolean; start_command?: string; stop_command?: string } | null
 }
 
 /** A conversation Betty has saved. */
@@ -61,8 +61,14 @@ export interface BoardAgent {
   role: string
   machine: string
   model: string
-  status: 'starting' | 'idle' | 'working' | 'stalled' | 'down' | 'error' | 'stopped'
+  status: 'starting' | 'idle' | 'working' | 'recovering' | 'stalled' | 'down' | 'error' | 'stopped'
+  /** When that began (seconds since the epoch). */
+  since: number
   detail: string
+  /** What went wrong, in full, for whoever wants to read it. */
+  why: string
+  /** What only the person can do about it: sign in to its computer, or say how its model server is started. */
+  needs: '' | 'sign-in' | 'setup'
   context_used: number
   context_max: number
   last_heard: number
@@ -139,7 +145,9 @@ export interface VoiceConfig {
 export const api = {
   /** A computer's profiles, with which servers answer. SSH asks for a password only with `ask` (a button pressed). */
   machineStatus: (host: string, ask = false) => invoke<Profile[]>('machine_status', { host: host || null, ask }),
-  modelServer: (host: string, profile: string, action: 'start' | 'stop' | 'status') => invoke<string>('model_server', { host: host || null, profile, action }),
+  modelServer: (host: string, profile: string, action: 'start' | 'stop' | 'restart' | 'status') => invoke<string>('model_server', { host: host || null, profile, action }),
+  /** Save the commands that start (and stop) a profile's server in the profile. */
+  modelServerSetup: (host: string, profile: string, start: string, stop: string) => invoke<string>('model_server_setup', { host: host || null, profile, start, stop }),
   savedSessions: (host: string) => invoke<Saved[]>('saved_sessions', { host: host || null }),
   savedSession: (host: string, id: string) => invoke<any[]>('saved_session', { host: host || null, id }),
   /** Whether a folder is there; with `make`, it's made first. */
@@ -154,6 +162,8 @@ export const api = {
   swarmPost: (to: string, text: string) => invoke<void>('swarm_post', { to, text }),
   /** Call an agent (its `name`), or the person ("person"), something else from now on. */
   swarmRename: (id: string, called: string) => invoke<void>('swarm_rename', { id, called }),
+  /** Bring back an agent that is down, or whose model server is. */
+  swarmRetry: (id: string) => invoke<void>('swarm_retry', { id }),
   swarmFile: (name: string) => invoke<string>('swarm_file', { name }),
   /** Asks where to save it; answers with the place, or null. */
   swarmFileSave: (name: string) => invoke<string | null>('swarm_file_save', { name }),

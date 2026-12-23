@@ -7,24 +7,42 @@ import { api, type Activity, type BoardAgent, type BoardFile, type BoardMessage,
 import { useFollow } from '../follow'
 import { MEDIA, PREVIEWABLE, SOUND, ago, clock, fileSize, plural } from '../format'
 import { highlight } from '../markdown'
+import { useMachine } from '../machines'
+import { setup } from '../servers'
 import { settings } from '../settings'
 import { doing, fresh, todosOf, type Conversation } from '../state'
 import { faceOf, inOrder, nameable, naming, unwell, whoClass, type Naming, type SwarmView } from '../team'
-import { say, saying, ui } from '../ui'
+import { openGuide, say, saying, ui } from '../ui'
 import { Composer } from './Composer'
 import { Buddy } from './Crew'
 import { Ring, ofMax, percent } from './Gauge'
 import { IconChat, IconFile, IconList, IconPen, IconStop, IconX } from './icons'
 import { Confirm, PickButton, PopupMenu } from './Menu'
 import { ContextTab, Preview, Splitter } from './Panel'
-import { NotRunning } from './Servers'
+import { Going, NotRunning } from './Servers'
 import { SwarmSetup } from './SwarmSetup'
 import { Mark, Progress, TaskList } from './Tasks'
 import { Markdown, Transcript } from './Transcript'
 
 export type { SwarmView } from '../team'
 
-const STATUS: Record<string, string> = { starting: 'starting', idle: 'free', working: 'working', stalled: 'stalled', down: 'down', error: 'in trouble', stopped: 'stopped' }
+const STATUS: Record<string, string> = { starting: 'starting', idle: 'free', working: 'working', recovering: 'coming back', stalled: 'stalled', down: 'down', error: 'in trouble', stopped: 'stopped' }
+
+/** What the board says about an agent, as a sentence: "its model isn’t running" becomes "Its model isn’t running." */
+const sentence = (s: string) => s && s[0].toUpperCase() + s.slice(1).replace(/[.…]?$/, (end) => end || '.')
+
+/** What the person can do for an agent that doesn't come back by itself. */
+function AgentFix({ a }: { a: BoardAgent }) {
+  const p = useMachine(a.host)?.profiles.find((x) => x.name === a.profile)
+  const again = () => void saying(api.swarmRetry(a.name))
+  if (!unwell(a)) return null
+  return (
+    <span className="agent-fix">
+      {a.needs === 'setup' && <button className="btn small" title="Say how its model’s server is started" onClick={() => setup.set({ host: a.host, p: p ?? { name: a.profile, display: a.model }, then: again })}>Set up starting</button>}
+      <button className="btn small" onClick={again} title={a.status === 'stalled' ? 'End the turn it’s stuck in, and have it carry on' : 'Start what isn’t running, and have it carry on'}>{a.needs === 'sign-in' ? 'Sign in' : a.status === 'stalled' ? 'Get it going' : 'Try again'}</button>
+    </span>
+  )
+}
 
 const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who, onOpen, onRename, onMenu }: { a: BoardAgent; at: number; c?: Conversation; feed: Activity[]; task?: BoardTask; selected: boolean; who: Naming; onOpen: () => void; onRename: () => void; onMenu: (x: number, y: number) => void }) {
   const [, tick] = useState(0)
@@ -34,14 +52,15 @@ const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who,
   }, [])
   const working = a.status === 'working'
   const last = [...feed].reverse().find((f) => f.what !== 'step')
-  const now = unwell(a) ? a.detail : a.question ? `Asks ${who(a.question.to)}: ${a.question.text}` : working ? (c?.busy ? doing(c) : a.detail || 'Working…') : a.status === 'starting' ? 'Starting its Betty…' : task ? 'Waiting to hear from the others' : 'Free for the next task'
+  const coming = a.status === 'recovering' || a.status === 'starting'
+  const now = unwell(a) || coming ? sentence(a.detail || 'starting its Betty') : a.question ? `Asks ${who(a.question.to)}: ${a.question.text}` : working ? (c?.busy ? doing(c) : a.detail || 'Working…') : task ? 'Waiting to hear from the others' : 'Free for the next task'
   return (
     <div className={`agent-seat who-${at % 6}`} onContextMenu={(e) => (e.preventDefault(), onMenu(e.clientX, e.clientY))}>
     <button className={`agent ${a.status}${selected ? ' selected' : ''}${a.question ? ' asks' : ''}`} onClick={onOpen} title={`Open ${a.called}'s own conversation, tasks and context`}>
       <span className="agent-top">
-        <span className="face"><Buddy who={faceOf(at)} mood={a.question || a.status === 'stalled' ? 'waiting' : working ? 'busy' : 'idle'} scale={2} /></span>
+        <span className="face"><Buddy who={faceOf(at)} mood={a.question || a.status === 'stalled' || a.status === 'recovering' ? 'waiting' : working ? 'busy' : 'idle'} scale={2} /></span>
         <span className="agent-name"><b>{a.called}</b><small>{a.role === 'coordinator' ? 'coordinator, ' : ''}{a.machine || 'this computer'}</small></span>
-        <span className={`state ${a.status}`}><i className={`dot ${a.status}`} />{STATUS[a.status] ?? a.status}</span>
+        <span className={`state ${a.status}`}><i className={`dot ${a.status}`} />{STATUS[a.status] ?? a.status}{coming && a.since > 0 && <> <Going since={a.since * 1000} /></>}</span>
       </span>
       <span className="agent-mid">
         <Ring used={a.context_used} max={a.context_max} size={64} width={6}><b>{percent(a.context_used, a.context_max) || '–'}</b></Ring>
@@ -51,9 +70,10 @@ const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who,
           <span>{c?.readTps ? `${Math.round(c.readTps).toLocaleString()} read · ` : ''}{c?.writeTps ? `${Math.round(c.writeTps)} write tok/s` : a.last_heard ? `heard ${ago(a.last_heard * 1000)}` : ''}</span>
         </span>
       </span>
-      <span className="agent-now">{task && !unwell(a) ? <span className="agent-task"><Mark status={task.status} /> <span>{task.title}</span></span> : null}<span className="line">{now}</span>{working && last && !a.question ? <span className="line faint">{last.what === 'reply' ? `“${last.text.replace(/\s+/g, ' ')}”` : last.text}</span> : null}</span>
+      <span className="agent-now">{task && !unwell(a) && !coming ? <span className="agent-task"><Mark status={task.status} /> <span>{task.title}</span></span> : null}<span className="line">{now}</span>{working && last && !a.question ? <span className="line faint">{last.what === 'reply' ? `“${last.text.replace(/\s+/g, ' ')}”` : last.text}</span> : null}</span>
     </button>
     <button className="icon-btn tiny agent-pen" title={`Give ${a.called} another name`} aria-label={`Rename ${a.called}`} onClick={onRename}><IconPen size={12} /></button>
+    <AgentFix a={a} />
     </div>
   )
 })
@@ -237,8 +257,15 @@ function AgentPanel({ a, at, c, tasks, naming, onNaming, onClose }: { a: BoardAg
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}><span>{name}</span>{n && <em>{n}</em>}</button>
           ))}
         </nav>
-        {unwell(a) && <div className="notice error in-panel">{a.detail || STATUS[a.status]}</div>}
-        <NotRunning host={a.host} profile={a.profile} />
+        {unwell(a) && (
+          <div className="notice error in-panel">
+            <p>{sentence(a.detail || `${a.called} is ${STATUS[a.status]}`)}</p>
+            {a.why && a.why !== a.detail && <details open={a.why.length < 400}><summary>What it said</summary><pre>{a.why}</pre></details>}
+            <div className="fix-row"><AgentFix a={a} /><button className="link" onClick={() => openGuide('swarm', 'When an agent goes down')}>What happens now</button></div>
+          </div>
+        )}
+        {a.status === 'recovering' && <div className="notice in-panel coming"><i className="spin" /> {sentence(a.detail)} <Going since={a.since * 1000} /> <button className="link" onClick={() => openGuide('swarm', 'When an agent goes down')}>What happens now</button></div>}
+        {(a.status === 'idle' || a.status === 'working') && <NotRunning host={a.host} profile={a.profile} />}
         {tab === 'talk' && <Transcript c={c} answers={{}} empty={<div className="ready">Nothing from {a.called} yet.</div>} />}
         {tab === 'tasks' && (
           <div className="tab">
@@ -285,6 +312,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
   const chosen = open ? view.agents[open] : undefined
   const began = view.messages[0]?.ts
   const trouble = agents.filter(unwell)
+  const coming = agents.filter((a) => a.status === 'recovering')
   const rename = (name: string) => (setOpen(name), setRenaming(name))
   return (
     <>
@@ -293,7 +321,8 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
           <h2>Swarm</h2>
           <span className="place">{plural(agents.length, 'agent')} · {plural(view.messages.length, 'message')}{began ? ` · started ${ago(began * 1000)}` : ''}</span>
           <span className="grow" />
-          {trouble.length > 0 && <span className="alert">{trouble.map((a) => `${a.called} is ${STATUS[a.status]}`).join(', ')}. The team knows.</span>}
+          {trouble.length > 0 && <span className="alert">{trouble.map((a) => `${a.called} is ${STATUS[a.status]}`).join(', ')}. {trouble.some((a) => a.name === coordinator) ? 'The others wait for word from it.' : 'The team knows.'}</span>}
+          {!trouble.length && coming.length > 0 && <span className="alert coming"><i className="spin" /> {coming.map((a) => a.called).join(' and ')} {coming.length > 1 ? 'are' : 'is'} coming back</span>}
           <button className="btn no" onClick={() => setStopping(true)}><IconStop size={12} /> Stop the swarm</button>
         </header>
         <div className="team" style={{ '--n': agents.length } as React.CSSProperties}>
@@ -344,6 +373,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
             { label: 'Rename…', hint: 'The others hear of it', onSelect: () => rename(menu.name) },
             { label: 'Write to it', onSelect: () => (setTo(menu.name), document.querySelector<HTMLTextAreaElement>('.messages-pane textarea')?.focus()) },
             'separator',
+            { label: 'Bring it back', hint: 'Start what isn’t running, and have it carry on', disabled: !unwell(view.agents[menu.name]), onSelect: () => void saying(api.swarmRetry(menu.name)) },
             { label: 'Stop its turn', disabled: view.agents[menu.name].status !== 'working', onSelect: () => void saying(api.send(view.agents[menu.name].session, { type: 'cancel' })) },
           ]} />
       )}

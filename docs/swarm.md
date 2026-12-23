@@ -13,12 +13,27 @@ Open **Swarm** in the sidebar. Each card is one agent:
 - **Role**: exactly one coordinator; the rest are workers.
 - **Computer**: empty for this computer, or an SSH destination such as `me@workstation` or a name from
   `~/.ssh/config`. Betty must be installed there (on the `PATH`, or in `~/.local/bin`).
-- **Model profile**: one of Betty's profiles on that computer. The list comes from `betty profiles --json` there, so the
-  model server it names must be running on that computer, or the profile must be able to start it.
+- **Model**: one of Betty's profiles on that computer. Under it you see how the model is doing: **Running**, **Will
+  start** (it is off, and Shannon starts it with the team), or **Off** with a **Set up** button, when nobody has said how
+  it is started yet.
 - **Work folder**: where the agent works on its computer. It is made if it doesn't exist.
 
-Shannon keeps the last swarm you set up in `~/.config/shannon-v2/swarm.json`. If an agent's model isn't running, Shannon
-says so before the swarm starts, with a button to start it if its profile says how (`docs/servers.md`).
+Shannon keeps the last swarm you set up in `~/.config/shannon-v2/swarm.json`.
+
+## Starting
+
+Send the task, and everything that is needed starts with it: each agent, and each model that is off
+([Model servers](servers.md)). If other models are running where those have to go, Shannon asks once whether to stop them
+first. The agents start side by side, and one with a big model to load simply joins later. What the others tell it
+meanwhile waits for it.
+
+Nobody has to be there for the rest to begin:
+
+- **A model that Shannon can't start.** Start it yourself whenever you like. Its agent joins as soon as it answers.
+- **A computer that can't be reached.** Shannon keeps trying, and the agent joins when the computer is there.
+
+The models stay running when you stop the swarm, ready for the next one. Stop them from Home when you want their memory
+back.
 
 ## Names
 
@@ -36,7 +51,8 @@ board as an MCP server, through a settings file Shannon writes for it (`betty as
 lines added to its prompt (`betty ask --append-prompt`). Nothing in your own Betty settings changes.
 
 The board listens only on `127.0.0.1`. An agent on another computer reaches it through a port forwarded back over its
-SSH connection, so nothing is opened to your network. Each agent's board address carries a secret of its own, so one
+SSH connection (a new one each time it connects, open only on that computer itself), so nothing is opened to your
+network. Each agent's board address carries a secret of its own, so one
 agent can't speak as another. Shannon keeps one SSH connection per computer and uses it for everything it
 does there. If the computer asks for a password, your desktop's password prompt asks you for it once, however many
 agents start at the same moment. The connection stays open while Shannon does, and closes ten minutes after.
@@ -64,16 +80,39 @@ copy wherever you choose on your own computer.
 
 ## When an agent goes down
 
-Shannon sees every event from every agent, so it knows how each one is doing:
+Models crash, computers fall asleep, networks drop. Shannon brings an agent back by itself where it can, with its whole
+conversation, and it carries on where it was cut off. On its card you see that it is **coming back**, what is being done
+about it, and for how long.
 
-- **down**: its Betty process ended (it crashed, or its SSH connection dropped);
-- **stalled**: nothing from it for a while in the middle of a turn (five minutes by default; set it when you set the
-  swarm up). A model that thinks for a long time still streams its thinking, so a slow agent is not a stalled one;
-- **error**: its model server isn't answering.
+| What happened | What Shannon does |
+| --- | --- |
+| **Its model server crashed.** | Starts the server again and repeats the request that was cut off. |
+| **Its model server is off** and Shannon can't start it: nobody said how, it doesn't start, or you stopped it. | Looks every 15 seconds whether the server answers. When it does, whoever started it, the agent goes on. |
+| **Its computer can't be reached**: asleep, switched off, or the network is down. | Keeps trying for as long as the swarm runs: every few seconds at first, then every minute. When the computer is back, the agent is started there again with the conversation it had. |
+| **Its Betty ended.** | Starts it again with the same conversation. |
+| **It stalled**: nothing came from it for a while in the middle of a turn. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
 
-When one of these happens, the board posts a note to the coordinator saying so and not to wait for it, and the
-coordinator is woken to deal with it (do the piece itself, or give it to another worker). If the coordinator itself
-goes down, the note goes to you. When a stalled agent starts working again, the board says that too.
+A hiccup that mends itself doesn't disturb the team. When somebody has to go without the agent, the board tells the
+coordinator, with the tasks that agent had, so it can do them itself or give them to someone else. It hears again when the
+agent is back and which task it carries on with, so that nothing is done twice. If the coordinator itself goes down, the word comes to you.
+
+**What you can do.** The card of an agent that is down, in trouble or stalled has a button, and a click on the card shows
+the whole reason:
+
+- **Try again** starts whatever isn't running: the model server, the connection, or Betty.
+- **Sign in** appears when its computer wants a password. Shannon doesn't put a password prompt on your screen by
+  itself to bring an agent back.
+- **Set up starting** appears when nobody has said how its model server is started.
+- **Get it going** ends the turn a stalled agent is stuck in, starts its model server afresh if that no longer answers, and
+  has the agent carry on.
+
+There is an end to trying, because the work itself may be what brings a server down: a conversation too big for the
+computer's memory, for example. A request that crashed the server three times isn't sent again, and an agent that was
+brought back three times without finishing a turn waits for you. A smaller context or another model helps then.
+
+How long an agent may be quiet before it counts as stalled is set when you put the team together (five minutes to begin
+with). A model that thinks for a long time still streams its thinking, so a slow agent is not a stalled one, and neither is
+one whose model is still loading.
 
 ## Questions
 

@@ -131,6 +131,8 @@ struct Live {
     posted: bool,
     woken_by: BTreeSet<String>,
     reply: String,
+    /// How much of it came with finished calls to the model.
+    settled: usize,
     thinking: usize,
     last_event: Instant,
     /// Nothing came from it for a while, in the middle of a turn.
@@ -156,6 +158,7 @@ impl Live {
             posted: false,
             woken_by: BTreeSet::new(),
             reply: String::new(),
+            settled: 0,
             thinking: 0,
             last_event: Instant::now(),
             stalled: false,
@@ -626,6 +629,7 @@ impl Swarm {
                     if let Some(l) = g.get_mut(name) {
                         l.thinking = 0;
                         l.reply.clear();
+                        l.settled = 0;
                         l.posted = false;
                         l.care.trouble = None;
                         l.care.told = false;
@@ -715,9 +719,11 @@ impl Swarm {
                 self.board.activity(name, "step", &line);
                 if let Some(l) = self.live.lock().unwrap().get_mut(name)
                     && !l.reply.is_empty()
-                    && !l.reply.ends_with('\n')
                 {
-                    l.reply.push_str("\n\n");
+                    if !l.reply.ends_with('\n') {
+                        l.reply.push_str("\n\n");
+                    }
+                    l.settled = l.reply.len();
                 }
             }
             "question" => {

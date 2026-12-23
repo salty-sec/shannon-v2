@@ -2,6 +2,7 @@
 // confirmation box for what can't be undone from inside Shannon. They close on Escape or a click elsewhere.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { onEscape } from '../ui'
 import { IconCheck, IconChevron } from './icons'
 
 /** checked: one of a set of choices, ticked if it's the one in force. hint: a line under it on what it means. */
@@ -114,13 +115,10 @@ export function Confirm({ title, body, action, danger = true, other, onConfirm, 
   onConfirm(): void
   onCancel(): void
 }) {
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
-    window.addEventListener('keydown', keys)
-    return () => window.removeEventListener('keydown', keys)
-  }, [onCancel])
+  const back = useRef<HTMLDivElement>(null)
+  useEffect(() => onEscape(() => back.current, onCancel), [onCancel])
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
+    <div ref={back} className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="modal" role="alertdialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
         <div className="modal-body">{body}</div>

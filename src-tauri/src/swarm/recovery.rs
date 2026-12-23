@@ -47,7 +47,9 @@ pub(super) enum Trouble {
 #[derive(Default)]
 pub(super) struct Care {
     pub trouble: Option<Trouble>,
-    /// It was doing well, and then something went wrong: its return is news.
+    /// It has been ready for work.
+    pub well: bool,
+    /// It was, and then something went wrong: its return is news.
     pub went_down: bool,
     /// Betty is starting its model server, or waiting for it.
     pub waiting: bool,
@@ -122,7 +124,11 @@ impl Swarm {
                     l.care.waiting = false;
                     l.care.failed = None;
                 }
-                _ => l.care.waiting = true,
+                _ => {
+                    l.care.waiting = true;
+                    // A reply that was cut off comes again from the start.
+                    l.reply.truncate(l.settled);
+                }
             }
             (l.ready, l.busy, was != l.care.waiting)
         }) else {
@@ -168,7 +174,7 @@ impl Swarm {
     pub(super) fn server_down(self: &Arc<Self>, id: &str, detail: &str, said: &str) {
         self.care(id, |l| {
             l.care.trouble = Some(Trouble::Server);
-            l.care.went_down = true;
+            l.care.went_down |= l.care.well;
             l.care.waiting = false;
             l.care.cut_off |= l.busy;
             l.care.at_work = false;
@@ -178,6 +184,7 @@ impl Swarm {
             a.status = "error".into();
             a.detail = detail.into();
             a.why = said.into();
+            a.needs = String::new();
         });
         self.board.activity(id, "error", said);
         let called = self.board.called(id);
@@ -191,11 +198,11 @@ impl Swarm {
         let (s, id) = (self.clone(), id.to_string());
         tauri::async_runtime::spawn(async move {
             if let Some(Ok(state)) = s.look_at_server(&id).await {
+                let unknown = !state.can_start && state.local && !state.answering;
                 s.board.update(&id, |a| {
-                    a.needs = if a.status == "error" && !state.can_start && state.local {
-                        "setup".into()
-                    } else {
-                        String::new()
+                    if a.status == "error" && unknown {
+                        a.needs = "setup".into();
+                        a.detail = "its model is off, and nobody has said how it starts".into();
                     }
                 });
             }
@@ -261,8 +268,7 @@ impl Swarm {
             l.agent = None;
             l.care.cut_off |= l.busy;
             l.busy = false;
-            // Before it was ever ready there is nothing to come back from.
-            l.care.went_down |= l.ready;
+            l.care.went_down |= l.care.well;
             l.ready = false;
             l.care.waiting = false;
             (
@@ -353,7 +359,7 @@ impl Swarm {
     fn betty_down(self: &Arc<Self>, id: &str, detail: &str, said: &str) {
         self.care(id, |l| {
             l.care.trouble = Some(Trouble::Betty);
-            l.care.went_down = true;
+            l.care.went_down |= l.care.well;
             l.care.at_work = false;
         });
         self.board.update(id, |a| {
@@ -459,17 +465,21 @@ impl Swarm {
 
     /// It is ready for work, for the first time or again: its Betty is up, and its model answers.
     pub(super) fn is_back(self: &Arc<Self>, id: &str) {
-        let Some((news, told, returns)) = self.care(id, |l| {
+        let Some((returns, told, carries_on)) = self.care(id, |l| {
             l.care.trouble = None;
             l.care.waiting = false;
             l.care.at_work = false;
-            let told = std::mem::take(&mut l.care.told);
-            let returns = std::mem::take(&mut l.care.went_down);
-            // One the others gave up on is told what to do by them: its work may have gone elsewhere.
-            if std::mem::take(&mut l.care.cut_off) && (!told || id == self.coordinator) {
+            l.care.well = true;
+            // It doesn't wait to be told to go on: whoever gave it the work may be busy with something else.
+            let cut_off = std::mem::take(&mut l.care.cut_off);
+            if cut_off {
                 l.resume = Some(CARRY_ON.into());
             }
-            (returns || told, told, returns)
+            (
+                std::mem::take(&mut l.care.went_down),
+                std::mem::take(&mut l.care.told),
+                cut_off,
+            )
         }) else {
             return;
         };
@@ -480,7 +490,7 @@ impl Swarm {
             a.needs = String::new();
             a.last_heard = crate::board::now();
         });
-        if news {
+        if returns || told {
             let called = self.board.called(id);
             if told && id != self.coordinator {
                 let open: Vec<String> = self
@@ -491,11 +501,13 @@ impl Swarm {
                     .collect();
                 let rest = if open.is_empty() {
                     "It has no open task.".into()
-                } else {
+                } else if carries_on {
                     format!(
-                        "It still has {}. Tell it to carry on, or leave it be if somebody else did that.",
+                        "It carries on with {}. If somebody else did that meanwhile, tell it so.",
                         open.join(", ")
                     )
+                } else {
+                    format!("It still has {}.", open.join(", "))
                 };
                 self.board.post(
                     "board",

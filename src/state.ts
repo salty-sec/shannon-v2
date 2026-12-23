@@ -29,7 +29,8 @@ export type Item =
     }
   | { kind: 'question'; id: string; question: string; options: string[]; multiple: boolean; answer?: string }
   | { kind: 'plan'; id: string; plan: string; answer?: string }
-  | { kind: 'notice'; id: string; tone: 'info' | 'warn' | 'error'; text: string; more?: string }
+  /** server: about the model's server starting, which is one line that changes as it goes. */
+  | { kind: 'notice'; id: string; tone: 'info' | 'warn' | 'error'; text: string; more?: string; server?: 'starting' | 'waiting' | 'ready' | 'failed' }
   | { kind: 'turn'; id: string; steps: number; reason: string; seconds: number }
 
 export interface Info {
@@ -195,6 +196,16 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
     }
     case 'notice':
       return { ...c, items: [...settle(c.items), { kind: 'notice', id: uid('n'), tone: 'info', text: e.message }] }
+    case 'server': {
+      // During a turn, the error that ends it says why.
+      if (e.state === 'failed' && c.busy) return c
+      // What the server had said when it went away comes again from the start.
+      const items = c.items.slice(0, c.items.findLastIndex((it) => !('streaming' in it && it.streaming)) + 1)
+      const last = items[items.length - 1]
+      const same = last?.kind === 'notice' && last.server && last.server !== 'ready' ? last : undefined
+      const now: Item = { kind: 'notice', id: same?.id ?? uid('n'), tone: e.state === 'failed' ? 'error' : 'info', text: e.message, server: e.state }
+      return { ...c, items: [...(same ? items.slice(0, -1) : settle(items)), now] }
+    }
     case 'error':
       return { ...c, items: [...settle(c.items), { kind: 'notice', id: uid('n'), tone: 'error', text: e.message }] }
     case 'turn_end':
@@ -392,6 +403,8 @@ export function doing(c: Conversation): string {
       return last.streaming ? 'Writing…' : 'Thinking…'
     case 'tool':
       return last.status === 'waiting' ? 'Needs you: an approval is waiting' : last.status === 'running' ? `Running ${last.name.replace(/^mcp__.+?__/, '').replace(/_/g, ' ')}…` : 'Reading the result…'
+    case 'notice':
+      return last.server === 'starting' || last.server === 'waiting' ? 'Waiting for its model to be ready…' : 'Working…'
     case 'question':
       return last.answer == null ? 'Needs you: a question' : 'Thinking…'
     case 'plan':

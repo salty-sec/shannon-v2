@@ -16,6 +16,23 @@ export const ui = {
   toasts: store<{ id: number; text: string; tone: 'bad' | 'good' }[]>([]),
 }
 
+/** The guide (docs/), open at a page and a heading in it. */
+export type GuidePage = 'servers' | 'swarm'
+export const guide = store<{ page: GuidePage; section?: string } | null>(null)
+export const openGuide = (page: GuidePage, section?: string) => guide.set({ page, section })
+
+/** Escape closes the box on top, and only that one: call it with the box's backdrop. */
+export function onEscape(backdrop: () => HTMLElement | null, close: () => void): () => void {
+  const keys = (e: KeyboardEvent) => {
+    const open = document.querySelectorAll('.modal-backdrop')
+    if (e.key !== 'Escape' || e.defaultPrevented || open[open.length - 1] !== backdrop()) return
+    e.preventDefault()
+    close()
+  }
+  window.addEventListener('keydown', keys)
+  return () => window.removeEventListener('keydown', keys)
+}
+
 export function openPanel(tab: Tab) {
   ui.tab.set(tab)
   ui.panel.set(true)

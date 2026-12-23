@@ -1,13 +1,13 @@
 // Settings: how Shannon looks, the person's name and voice, their computers and the models on them, how conversations show, what makes a
 // sound, the keyboard, and what this is.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { forget } from '../voice'
 import { api, type VoiceConfig } from '../api'
 import { PALETTES } from '../appearance'
 import { look, profileHint, useMachines, worthShowing } from '../machines'
 import { change, changeLook, settings, type Glass, type Settings as All } from '../settings'
 import { chime } from '../sound'
-import { say, saying, ui } from '../ui'
+import { onEscape, openGuide, say, saying, ui } from '../ui'
 import { Buddy, COMPANIONS } from './Crew'
 import { IconBell, IconChat, IconComputer, IconInfo, IconKeyboard, IconMic, IconPalette, IconPlus, IconX, Logo } from './icons'
 import { VoiceStrip, useVoice } from './Mic'
@@ -104,7 +104,7 @@ function Computers({ s }: { s: All }) {
   }
   return (
     <>
-      <p className="set-intro">Conversations and swarm agents can work on any of these. Shannon reaches the others over SSH, and each needs Betty installed.</p>
+      <p className="set-intro">Conversations and swarm agents can work on any of these. Shannon reaches the others over SSH, and each needs Betty installed. A model that says how it starts can be started from here, by you or by a swarm that needs it. <button className="link" onClick={() => openGuide('servers')}>How that works</button></p>
       {s.machines.map((m, i) => {
         const st = status[m.host]
         const profiles = worthShowing(st?.profiles ?? [])
@@ -181,13 +181,10 @@ export function Settings() {
   useEffect(() => {
     if (at === 'about') void saying(api.about().then(setAbout))
   }, [at])
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="alertdialog"]') && close()
-    window.addEventListener('keydown', keys)
-    return () => window.removeEventListener('keydown', keys)
-  }, [])
+  const back = useRef<HTMLDivElement>(null)
+  useEffect(() => onEscape(() => back.current, close), [])
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div ref={back} className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="modal settings" role="dialog" aria-modal="true" aria-label="Settings">
         <nav aria-label="Settings sections">
           <h3>Settings</h3>

@@ -9,7 +9,7 @@ const now = () => Date.now() / 1000
 
 const profile = (name: string, display: string, context: number, up: boolean | null, more = {}) => ({ name, display, api: 'chat', base_url: `http://127.0.0.1:${8080 + name.length}/v1`, context, vision: false, efforts: [], source: `~/.config/betty/profiles/${name}.toml`, up, ...more })
 const HERE = [profile('gemma', 'Gemma 4 27B', 131072, true, { vision: true, efforts: ['low', 'medium', 'high'], effort: 'high', server: { start: true, stop: true } }), profile('qwen', 'Qwen 3 32B', 32768, false, { server: { start: true, stop: true } })]
-const THERE: Record<string, unknown[]> = { 'you@workstation': [profile('big', 'Qwen 3 Coder 80B', 262144, true)], 'you@mini-pc': [profile('small', 'Mistral Small 4', 65536, true)] }
+const THERE: Record<string, Any[]> = { 'you@workstation': [profile('big', 'Qwen 3 Coder 80B', 262144, false, { server: { start: true, stop: true, start_command: 'llama-server -m ~/models/qwen3-coder-80b.gguf --port 8083' } })], 'you@mini-pc': [profile('small', 'Mistral Small 4', 65536, false)] }
 const MACHINES = [{ name: 'Laptop', host: '' }, { name: 'Workstation', host: 'you@workstation' }, { name: 'Mini PC', host: 'you@mini-pc' }]
 
 const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:600 20px system-ui;background:linear-gradient(140deg,#e9f5f3,#fdeedd);color:#234}main{text-align:center}b{display:block;font-size:54px;letter-spacing:-2px}input{font:inherit;width:6em;padding:8px 12px;border:0;border-radius:10px;box-shadow:0 0 0 1px #2343}</style><main><p>5 km is</p><b>3.107 mi</b><p><input value="5"></p></main>`
@@ -71,7 +71,7 @@ type Any = Record<string, any>
 const NAMES: Record<string, string> = { lead: 'Ada', builder: 'Big Red', tester: 'Pip' }
 function team() {
   const t = now()
-  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
+  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', since: t, why: '', needs: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
   const task = (id: number, owner: string, title: string, status: string, note = ''): Any => ({ id, title, detail: `**${title}.** Put the finished files on the board, with how you checked them.`, owner, by: 'lead', status, note, ts: t - 500 + id * 20, updated: t - 90 + id * 10 })
   return {
     agents: [agent('lead', 'coordinator', 'Workstation', 'Qwen 3 Coder 80B', 'working', 61200, 262144), agent('builder', 'worker', 'Laptop', 'Gemma 4 27B', 'working', 47800, 131072), agent('tester', 'worker', 'Mini PC', 'Mistral Small 4', 'idle', 46100, 65536)],
@@ -106,7 +106,9 @@ function play() {
     () => (void task(3, 'done', 'Works in Firefox and Chromium.'), agent('builder', { status: 'idle', context_used: 52400 })),
     () => (void say('lead', 'tester', 'Check the page in a browser\nTry a negative number and an empty box.', 'task'), void task(4, 'doing'), agent('tester', { status: 'working', context_used: 48900 })),
     () => (agent('tester', { status: 'working', context_used: 57300, question: { id: 'q', text: 'Should an empty box show nothing, or 0?', options: ['Nothing', '0'], to: 'person' } }), void say('tester', 'person', 'Should an empty box show nothing, or 0?', 'question')),
-    () => (agent('builder', { status: 'down', detail: 'Its Betty ended: the connection to the laptop closed.' }), void say('board', 'lead', 'builder is down: the connection closed. Don’t wait for it; do its part another way.', 'system')),
+    () => (agent('builder', { status: 'recovering', since: now(), detail: 'starting its model' }), void say('board', 'person', 'Big Red’s model server stopped. It is being brought back, and Big Red goes on when it is there.', 'note')),
+    () => (agent('builder', { status: 'idle' }), void say('board', 'person', 'Big Red’s model is running again.', 'note')),
+    () => (agent('tester', { status: 'down', since: now(), question: null, detail: 'its computer can’t be reached; still trying', why: 'ssh: connect to host mini-pc port 22: No route to host' }), void say('board', 'lead', 'Pip’s computer can’t be reached. Don’t wait for it. You’ll hear when it is back.\n\nIt had this task: 4 (Check the page).', 'system')),
   ]
   let n = 0
   clearInterval(beat)
@@ -122,6 +124,7 @@ export function startDemo() {
   // Something like a desktop behind the see-through window.
   document.documentElement.style.background = 'radial-gradient(circle at 25% 80%, #2c6e63, transparent 45%), radial-gradient(circle at 80% 30%, #7b4b8a, transparent 50%), linear-gradient(130deg, #1c2b45, #3d5a78)'
   const kept: Any = { settings: { machines: MACHINES, you: 'Sam', voice: { url: 'http://127.0.0.1:8098', start: '', stop: '', model: '' } } }
+  const of = (args: any) => ((args.host ? THERE[args.host] : HERE) as Any[]).find((p) => p.name === args.profile)!
   const page = URL.createObjectURL(new Blob([PAGE], { type: 'text/html' })) + '#'
   mockIPC(
     async (cmd, args: any) => {
@@ -131,8 +134,11 @@ export function startDemo() {
           return args.host ? (THERE[args.host] ?? Promise.reject('No route to host')) : HERE
         case 'model_server':
           await sleep(1500)
-          HERE[1].up = args.action === 'start'
+          of(args).up = args.action === 'start'
           return args.action === 'start' ? 'It is running.' : 'Stopped.'
+        case 'model_server_setup':
+          of(args).server = { start: true, stop: true, start_command: args.start, stop_command: args.stop }
+          return 'Saved.'
         case 'saved_sessions':
           return args.host ? [] : SAVED
         case 'saved_session':
@@ -161,6 +167,14 @@ export function startDemo() {
           return null
         case 'swarm_post':
           return emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'person', to: args.to, text: args.text, kind: 'message' } })
+        case 'swarm_retry': {
+          const a = swarm?.agents.find((x) => x.name === args.id)
+          if (!a) return null
+          const show = (change: Any) => emit('swarm', { type: 'agent', agent: { ...Object.assign(a, change) } })
+          void show({ status: 'recovering', since: now(), detail: 'connecting to its computer' })
+          setTimeout(() => (void show({ status: 'idle', why: '' }), void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is back.`, kind: 'note' } })), 3000)
+          return null
+        }
         case 'swarm_rename': {
           const a = swarm?.agents.find((x) => x.name === args.id)
           if (!a) return null

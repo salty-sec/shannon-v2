@@ -4,12 +4,13 @@ import { api, type AgentSpec, type SwarmConfig } from '../api'
 import { look, pick, profileHint, useMachines, worthShowing } from '../machines'
 import { machineName, settings } from '../settings'
 import { faceOf, nameable, plain } from '../team'
-import { openSettings, say } from '../ui'
+import { makeRoom, setup, startsThere } from '../servers'
+import { openGuide, openSettings, say } from '../ui'
 import { Composer } from './Composer'
 import { Buddy } from './Crew'
 import { IconComputer, IconPen, IconPlus, IconSpark, IconX } from './icons'
 import { PickButton } from './Menu'
-import { ServerSwitch, ServerTrouble } from './Servers'
+import { ServerLine, list } from './Servers'
 
 const NAMES = ['lead', 'builder', 'tester', 'scout', 'writer', 'helper']
 const agent = (name: string, role: AgentSpec['role'], host = ''): AgentSpec => ({ name, role, host, machine: '', profile: '', workdir: `~/swarm/${name}`, model: '' })
@@ -36,19 +37,32 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
   // What each will run on: its choice, or the best there is on its computer.
   const chosen = config.agents.map((a) => pick(worthShowing(status[a.host]?.profiles ?? [], a.profile), a.profile))
   const problems = config.agents.flatMap((a, i): ReactNode[] => {
-    const s = status[a.host]
     if (!plain(a.name)) return ['One of the agents has no name.']
     if (config.agents.findIndex((b) => plain(b.name) === plain(a.name)) !== i) return [`Two agents are called ${a.name}.`]
     if (plain(a.name) === plain(conf.you)) return [`${a.name} is what you’re called, so an agent can’t be.`]
-    if (s?.state === 'away' || s?.state === 'signed-out') return [`${machineName(a.host)} ${s.state === 'away' ? 'can’t be reached' : 'needs you to sign in'}, so ${a.name} can’t start.`]
-    if (s?.state === 'up' && !chosen[i]) return [`There’s no model for ${a.name} on ${machineName(a.host)}.`]
-    if (chosen[i]?.up === false) return [<>{a.name}’s model isn’t running: {chosen[i]!.display ?? chosen[i]!.name} on {machineName(a.host)}. <ServerSwitch host={a.host} p={chosen[i]!} /><ServerTrouble host={a.host} p={chosen[i]!} /></>]
+    if (status[a.host]?.state === 'up' && !chosen[i]) return [`There’s no model for ${a.name} on ${machineName(a.host)}.`]
     return []
   })
+  // What the team can start without, and what happens about it.
+  const notes = config.agents.flatMap((a, i): ReactNode[] => {
+    const s = status[a.host]
+    const p = chosen[i]
+    if (s?.state === 'away') return [`${machineName(a.host)} can’t be reached. The others can start, and ${a.name} joins them when it answers.`]
+    if (s?.state === 'signed-out') return [`${machineName(a.host)} asks for your password when the team starts.`]
+    if (p?.up === false && !p.server?.start)
+      return [startsThere(p)
+        ? <>{a.name}’s model is off, and Shannon doesn’t know how to start it. <button className="link" onClick={() => setup.set({ host: a.host, p })}>Tell it how</button>, or start the model yourself: {a.name} joins as soon as it answers.</>
+        : <>{a.name}’s model is off, and its server is on another computer. Start it there: {a.name} joins as soon as it answers.</>]
+    return []
+  })
+  const starts = [...new Set(chosen.flatMap((p) => (p?.up === false && p.server?.start ? [p.display ?? p.name] : [])))]
+  if (starts.length) notes.unshift(`Shannon starts ${list(starts)} with the team, and starts ${starts.length > 1 ? 'them' : 'it'} again after a crash.`)
   const leads = config.agents.filter((a) => a.role === 'coordinator').length
   if (leads !== 1) problems.unshift(leads ? 'Only one agent can coordinate.' : 'One of the agents has to coordinate.')
 
-  const start = async (task: string) => {
+  /** Answers whether the team is on its way: if not, the task stays in the box. */
+  const start = async (task: string): Promise<boolean> => {
+    if (!(await makeRoom(config.agents.flatMap((a, i) => (chosen[i] ? [{ host: a.host, p: chosen[i]! }] : []))))) return false
     setStarting(true)
     const team: SwarmConfig = {
       ...config,
@@ -57,9 +71,11 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
     try {
       await api.saveConfig('swarm', team)
       await onStart(team, task)
+      return true
     } catch (e) {
       say(String(e))
       setStarting(false)
+      return false
     }
   }
   return (
@@ -98,6 +114,7 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
                     {s?.state === 'signed-out' ? <button className="link" onClick={() => void look(a.host, true)}>Sign in to see its models</button> : s?.state === 'away' ? <button className="link" onClick={() => void look(a.host, true)}>Can’t be reached. Try again</button> : s?.state === 'up' ? 'No models there' : 'Looking for models…'}
                   </span>
                 )}
+                {chosen[i] && s?.state === 'up' && <ServerLine host={a.host} p={chosen[i]!} />}
                 <label className="crew-folder">Works in <input value={a.workdir} spellCheck={false} onChange={(e) => set(i, { workdir: e.target.value })} /></label>
               </div>
             )
@@ -105,7 +122,8 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
           <button className="crew-add" onClick={add}><IconPlus /> Add an agent</button>
         </div>
         {problems.length > 0 && <ul className="problems">{problems.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-        <Composer autoFocus disabled={starting} placeholder={starting ? 'Starting the team…' : 'What should the team do? The coordinator gets this.'} onSend={(t) => void start(t)}
+        {notes.length > 0 && <ul className="problems notes">{notes.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+        <Composer autoFocus disabled={starting} placeholder={starting ? 'Starting the team…' : 'What should the team do? The coordinator gets this.'} onSend={start}
           tools={
             <>
               <button className="link" onClick={() => openSettings('computers')}><IconPlus size={12} /> Add a computer</button>
@@ -113,7 +131,7 @@ export function SwarmSetup({ onStart }: { onStart: (c: SwarmConfig, task: string
             </>
           }
           end={<button className="btn" disabled={starting} onClick={() => void start('')}>{starting ? 'Starting…' : 'Start without a task'}</button>} />
-        <p className="fine">Agents don’t stop to ask before editing or running commands. Betty’s sandbox keeps each one to its own folder.</p>
+        <p className="fine">Agents don’t stop to ask before editing or running commands. Betty’s sandbox keeps each one to its own folder. <button className="link" onClick={() => openGuide('swarm')}>How swarms work</button></p>
       </div>
     </main>
   )
