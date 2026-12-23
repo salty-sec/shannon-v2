@@ -179,12 +179,22 @@ def allow():
         tap("Allow", kind="Button")
 
 
+def into(title):
+    """Open a conversation from the list. A tap can come before a slow emulator has drawn what it is for."""
+    for _ in range(4):
+        tap(title)
+        for _ in range(8):
+            if any(n[0] == "Back" for n in nodes()):
+                return
+            time.sleep(1)
+
+
 def reopen(title):
     """Leave a conversation and open it again: put the app away, and come back to its first screen."""
     shell("input keyevent HOME")
     time.sleep(1.5)
     shell(f"am start -W -n {APP}/.MainActivity --es route '#/'")
-    tap(title)
+    into(title)
 
 
 def hide_keyboard():
@@ -226,6 +236,9 @@ def tour(code):
     adb("install", "-r", APK)
     shell("settings put global hide_error_dialogs 1")
     shell("cmd uimode night no")
+    # Without Android's animations, which the app goes along with: an emulator has no graphics chip, and drawing them takes
+    # it so long that it misses taps.
+    shell("settings put global animator_duration_scale 0")
     # An emulator without a graphics chip is at its slowest while an app starts for the first time, and Android closes an
     # app that doesn't take a tap within five seconds. So let it get going first, and begin again if that wasn't enough.
     for attempt in range(3):
@@ -262,7 +275,7 @@ def tour(code):
     back()
     find("Needs you")
     picture("05-sessions")
-    tap("Add a rest timer between sets")
+    into("Add a rest timer between sets")
     allow()
     find("Done", 90, again=lambda: reopen("Add a rest timer between sets"))
     picture("06-done")
@@ -277,9 +290,6 @@ def tour(code):
     picture("08-details")
     back()
     back()
-
-    # The rest with Android's animations off, which the app goes along with: an emulator has no graphics chip.
-    shell("settings put global animator_duration_scale 0")
 
     # The file it sent.
     tap("Files")
