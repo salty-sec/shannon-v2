@@ -62,6 +62,17 @@ async fn model_server(
     machines::server(on(&host), &profile, &action).await
 }
 
+/// Say how a profile's model server is started (and stopped, when that takes a command of its own).
+#[tauri::command]
+async fn model_server_setup(
+    host: Option<String>,
+    profile: String,
+    start: String,
+    stop: String,
+) -> Result<String, String> {
+    machines::set_server(on(&host), &profile, &start, &stop).await
+}
+
 /// The conversations Betty has saved on a computer, newest first.
 #[tauri::command]
 async fn saved_sessions(host: Option<String>) -> Result<Value, String> {
@@ -132,7 +143,8 @@ async fn start_session(
         cwd,
         profile,
         args,
-        forward_port: None,
+        before: String::new(),
+        quiet: false,
     };
     let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
     let agent = Agent::start(&launch, tx).await?;
@@ -274,6 +286,18 @@ async fn swarm_post(state: State<'_, AppState>, to: String, text: String) -> Res
         .clone()
         .ok_or("No swarm is running.")?;
     s.post(&to, &text).map(|_| ())
+}
+
+/// Bring back an agent that is down, or whose model server is (by its id).
+#[tauri::command]
+async fn swarm_retry(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let swarm = state
+        .swarm
+        .lock()
+        .await
+        .clone()
+        .ok_or("No swarm is running.")?;
+    swarm.retry(&id)
 }
 
 /// Call an agent of the running swarm (by its id), or the person ("person"), something else from now on.
@@ -583,6 +607,7 @@ pub fn run() {
             profiles,
             machine_status,
             model_server,
+            model_server_setup,
             saved_sessions,
             saved_session,
             folder,
@@ -594,6 +619,7 @@ pub fn run() {
             swarm_state,
             swarm_post,
             swarm_rename,
+            swarm_retry,
             voice_listen,
             voice_finish,
             voice_forget,

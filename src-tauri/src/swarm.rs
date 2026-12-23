@@ -3,9 +3,11 @@
 //! Shannon runs every agent itself (Betty over SSH for another computer), so it sees all of each agent's events: the
 //! app can show any agent's whole conversation, and the board knows how full each agent's context is and when it
 //! last showed a sign of life. Messages on the board become an agent's next request; a question an agent asks goes to
-//! whoever it reports to, and their reply comes back as the answer. When an agent goes down (its process ends), stalls
-//! (nothing from it for a while mid-turn) or can't reach its model server, the board tells the coordinator, so nobody
-//! waits on it.
+//! whoever it reports to, and their reply comes back as the answer. When an agent goes down, or its model server does,
+//! it is brought back where that can be done (recovery.rs); when it can't, or it stalls (nothing from it for a while
+//! mid-turn), the board tells the coordinator, so nobody waits on it.
+
+mod recovery;
 
 use crate::{
     agent::{self, Agent, Launch, Output},
@@ -13,6 +15,7 @@ use crate::{
     files::Folder,
     ssh,
 };
+use recovery::{Care, Fail, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -77,8 +80,9 @@ board and gives you tasks there.
   when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
   over and over.
 - Agents differ in speed. One that board_agents shows as working and heard from recently is busy, not stuck; give
-  the slower ones the pieces that reward careful thought. One that is down, stalled or in error won't answer: do its
-  piece yourself or give it to another worker, and say so on the board.
+  the slower ones the pieces that reward careful thought. One that is starting or recovering gets its messages when it
+  is ready, so its piece can wait for it. One that is down, stalled or in error won't answer: do its piece yourself or
+  give it to another worker, and say so on the board. The board tells you when it is back.
 - Check what comes back: put the pieces together here and run them. If a piece doesn't work, send it back with what's
   wrong (board_post), or assign the fix.
 - Mark your own tasks done as you finish them (board_task).
@@ -108,8 +112,20 @@ tasks there.
 struct Live {
     agent: Option<Agent>,
     spec: AgentSpec,
+    /// The secret in its board address.
+    key: String,
+    /// Which run of its Betty this is: what an earlier one still had to say changes nothing.
+    run: u64,
+    /// Its Betty is up, and takes requests.
+    ready: bool,
+    /// Its Betty's name for the conversation, to carry on with it.
+    session: Option<String>,
     busy: bool,
     queue: Vec<Message>,
+    /// What to tell it first, when its work was cut off.
+    resume: Option<String>,
+    /// It has been given something to do.
+    woken: bool,
     /// Who has been renamed since it was last written to; it hears with its next message, so a new name wakes nobody.
     news: Vec<String>,
     posted: bool,
@@ -117,16 +133,46 @@ struct Live {
     reply: String,
     thinking: usize,
     last_event: Instant,
-    /// The health note last posted about it (so each is posted once): stalled, down, error.
-    noted: Option<String>,
+    /// Nothing came from it for a while, in the middle of a turn.
+    stalled: bool,
     stderr: Vec<String>,
+    care: Care,
+}
+
+impl Live {
+    fn new(spec: AgentSpec, key: String) -> Live {
+        Live {
+            agent: None,
+            spec,
+            key,
+            run: 0,
+            ready: false,
+            session: None,
+            busy: false,
+            queue: Vec::new(),
+            resume: None,
+            woken: false,
+            news: Vec::new(),
+            posted: false,
+            woken_by: BTreeSet::new(),
+            reply: String::new(),
+            thinking: 0,
+            last_event: Instant::now(),
+            stalled: false,
+            stderr: Vec::new(),
+            care: Care::default(),
+        }
+    }
+
+    /// Its computer's SSH destination; None for this one.
+    fn host(&self) -> Option<String> {
+        Some(self.spec.host.trim().to_string()).filter(|h| !h.is_empty())
+    }
 }
 
 pub struct Swarm {
     pub board: Arc<Board>,
     live: Mutex<HashMap<String, Live>>,
-    /// Messages for agents still starting, delivered once they're up.
-    early: Mutex<HashMap<String, Vec<Message>>>,
     coordinator: String,
     stall: Duration,
     stop_server: Mutex<Option<oneshot::Sender<()>>>,
@@ -209,7 +255,6 @@ impl Swarm {
         let swarm = Arc::new(Swarm {
             board: board.clone(),
             live: Mutex::new(HashMap::new()),
-            early: Mutex::new(HashMap::new()),
             coordinator: coordinator.clone(),
             stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
             stop_server: Mutex::new(Some(stop)),
@@ -223,8 +268,8 @@ impl Swarm {
             let (host, dir) = s.upgrade()?.place(id)?;
             Some(Folder { host, dir })
         }));
-        let mut keys = Vec::new();
-        for (seat, (id, spec)) in team.iter().enumerate() {
+        let ids: Vec<String> = team.iter().map(|(id, _)| id.clone()).collect();
+        for (seat, (id, spec)) in team.into_iter().enumerate() {
             let key = uuid::Uuid::new_v4().simple().to_string();
             board.add_agent(
                 AgentInfo {
@@ -247,37 +292,18 @@ impl Swarm {
                         spec.model.clone()
                     },
                     status: "starting".into(),
-                    session: session_of(id),
+                    session: session_of(&id),
                     host: spec.host.trim().into(),
                     profile: spec.profile.clone(),
                     ..Default::default()
                 },
                 key.clone(),
             );
-            keys.push(key);
+            swarm.live.lock().unwrap().insert(id, Live::new(spec, key));
         }
-        for ((id, spec), key) in team.into_iter().zip(keys) {
+        for id in ids {
             let s = swarm.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = s.launch(&id, &spec, port, &key).await {
-                    s.board.update(&id, |a| {
-                        a.status = "down".into();
-                        a.detail = e.clone();
-                    });
-                    s.board
-                        .activity(&id, "error", &format!("couldn't start: {e}"));
-                    if id != s.coordinator {
-                        s.note(
-                            &id,
-                            "down",
-                            &format!(
-                                "{} couldn't start ({e}). Don't wait for it.",
-                                s.board.called(&id)
-                            ),
-                        );
-                    }
-                }
-            });
+            tauri::async_runtime::spawn(async move { s.bring_up(&id, true).await });
         }
         // Deliver messages as they're posted.
         let s = swarm.clone();
@@ -293,38 +319,66 @@ impl Swarm {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let Some(s) = s.upgrade() else { break };
                 s.check_health();
+                s.watch_servers();
             }
         });
         Ok(swarm)
     }
 
-    async fn launch(
-        self: &Arc<Self>,
-        id: &str,
-        spec: &AgentSpec,
-        port: u16,
-        key: &str,
-    ) -> Result<(), String> {
-        let settings =
-            format!("[mcp.servers.board]\nurl = \"http://127.0.0.1:{port}/mcp/{key}\"\n");
+    /// Start an agent's Betty: with a new conversation, or with the one it had when it went down. Its model server is
+    /// Betty's to start (`--start-server`), so an agent that is ready has a model that answers.
+    async fn launch(self: &Arc<Self>, id: &str, ask: bool) -> Result<(), Fail> {
+        let plain = |why: String| Fail { lost: false, why };
+        let (spec, key, session) = {
+            let mut g = self.live.lock().unwrap();
+            let l = g
+                .get_mut(id)
+                .ok_or_else(|| plain(format!("No agent called {id}.")))?;
+            l.stderr.clear();
+            (l.spec.clone(), l.key.clone(), l.session.clone())
+        };
+        let settings = |port: u16| {
+            format!("[mcp.servers.board]\nurl = \"http://127.0.0.1:{port}/mcp/{key}\"\n")
+        };
         let host = (!spec.host.trim().is_empty()).then(|| spec.host.trim().to_string());
         let (settings_path, workdir) = match &host {
             None => {
                 let dir = agent::state_dir().join("swarm");
-                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(&dir).map_err(|e| plain(e.to_string()))?;
                 let path = dir.join(format!("{id}.toml"));
-                write_private(&path, &settings)?;
+                write_private(&path, &settings(self.port)).map_err(plain)?;
                 let wd = agent::local_dir(&spec.workdir).display().to_string();
-                std::fs::create_dir_all(&wd).map_err(|e| format!("couldn't make {wd}: {e}"))?;
+                std::fs::create_dir_all(&wd)
+                    .map_err(|e| plain(format!("couldn't make {wd}: {e}")))?;
                 (path.display().to_string(), wd)
             }
             Some(h) => {
+                ssh::connect(h, !ask)
+                    .await
+                    .map_err(|why| Fail { lost: true, why })?;
+                let gone = async |why: String| {
+                    let lost = why.starts_with("it took more than") || !ssh::is_open(h).await;
+                    Fail { lost, why }
+                };
+                let port = match ssh::open_way_back(h, self.port).await {
+                    Ok(port) => port,
+                    Err(why) => return Err(gone(why).await),
+                };
                 let wd = agent::remote_dir(&spec.workdir);
                 let script = format!(
-                    "set -e; d=\"$HOME/.local/state/shannon-v2/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{id}.toml\"; \
-                     cd {wd} && pwd; echo \"$d/{id}.toml\""
+                    "d=\"$HOME/.local/state/shannon-v2/swarm\"; {}set -e; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{id}.toml\"; \
+                     cd {wd} && pwd; echo \"$d/{id}.toml\"",
+                    recovery::end_leftover(id)
                 );
-                let out = agent::run(Some(h), &script, Some(&settings)).await?;
+                let limit = std::time::Duration::from_secs(60);
+                let input = settings(port);
+                let out =
+                    match agent::run_for(Some(h), &script, Some(input.as_bytes()), limit, !ask)
+                        .await
+                    {
+                        Ok(out) => String::from_utf8_lossy(&out).into_owned(),
+                        Err(why) => return Err(gone(why).await),
+                    };
                 let mut lines = out.lines();
                 let wd = lines.next().unwrap_or_default().to_string();
                 let path = lines.next().unwrap_or_default().to_string();
@@ -353,42 +407,66 @@ impl Swarm {
                     format!("{person}, the person you work for,")
                 },
             );
+        let mut args = vec![
+            "--yes".into(),
+            "--start-server".into(),
+            "--settings".into(),
+            settings_path,
+            "--append-prompt".into(),
+            role,
+        ];
+        if let Some(session) = session {
+            args.extend(["--resume".into(), session]);
+        }
         let launch = Launch {
+            before: host
+                .as_ref()
+                .map(|_| recovery::leave_pid(id))
+                .unwrap_or_default(),
             host: host.clone(),
             cwd: workdir,
             profile: spec.profile.clone(),
-            args: vec![
-                "--yes".into(),
-                "--settings".into(),
-                settings_path,
-                "--append-prompt".into(),
-                role,
-            ],
-            forward_port: host.as_ref().map(|_| port),
+            args,
+            quiet: !ask,
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
-        let agent = Agent::start(&launch, tx).await?;
-        self.live.lock().unwrap().insert(
-            id.to_string(),
-            Live {
-                agent: Some(agent),
-                spec: spec.clone(),
-                busy: false,
-                queue: self.early.lock().unwrap().remove(id).unwrap_or_default(),
-                news: Vec::new(),
-                posted: false,
-                woken_by: BTreeSet::new(),
-                reply: String::new(),
-                thinking: 0,
-                last_event: Instant::now(),
-                noted: None,
-                stderr: Vec::new(),
-            },
-        );
+        let agent = match Agent::start(&launch, tx).await {
+            Ok(agent) => agent,
+            Err(why) => {
+                let lost = match &host {
+                    Some(h) => !ssh::is_open(h).await,
+                    None => false,
+                };
+                return Err(Fail { lost, why });
+            }
+        };
+        if self.is_stopping() {
+            agent.stop().await;
+            return Ok(());
+        }
+        let run = {
+            let mut g = self.live.lock().unwrap();
+            let l = g
+                .get_mut(id)
+                .ok_or_else(|| plain(format!("No agent called {id}.")))?;
+            l.agent = Some(agent);
+            l.run += 1;
+            l.ready = false;
+            l.last_event = Instant::now();
+            l.run
+        };
         let s = self.clone();
         let name = id.to_string();
         tauri::async_runtime::spawn(async move {
             while let Some(out) = rx.recv().await {
+                if s.live
+                    .lock()
+                    .unwrap()
+                    .get(&name)
+                    .is_none_or(|l| l.run != run)
+                {
+                    break;
+                }
                 s.handle(&name, out);
             }
         });
@@ -400,15 +478,15 @@ impl Swarm {
         self.places.lock().unwrap().get(name).cloned()
     }
 
-    /// Post the board's own note about an agent's health to the coordinator (once per state).
-    fn note(&self, about: &str, state: &str, text: &str) {
+    /// The board's own word to the coordinator (or, about the coordinator, to the person) that somebody has to go
+    /// without this agent. It is said once, until the agent is back.
+    fn tell(&self, about: &str, text: &str) {
         {
             let mut g = self.live.lock().unwrap();
-            if let Some(l) = g.get_mut(about) {
-                if l.noted.as_deref() == Some(state) {
-                    return;
-                }
-                l.noted = Some(state.into());
+            if let Some(l) = g.get_mut(about)
+                && std::mem::replace(&mut l.care.told, true)
+            {
+                return;
             }
         }
         let to = if about == self.coordinator {
@@ -462,47 +540,7 @@ impl Swarm {
                 return;
             }
             Output::Exited(code) => {
-                let last = {
-                    let mut g = self.live.lock().unwrap();
-                    let Some(l) = g.get_mut(name) else { return };
-                    l.agent = None;
-                    l.busy = false;
-                    l.stderr
-                        .iter()
-                        .rev()
-                        .find(|s| !s.trim().is_empty())
-                        .cloned()
-                        .unwrap_or_default()
-                };
-                let stopped = self
-                    .board
-                    .agent(name)
-                    .is_some_and(|a| a.status == "stopped");
-                if stopped {
-                    return;
-                }
-                let why = match code {
-                    Some(c) => format!("its Betty process ended (exit code {c})"),
-                    None => "its Betty process was killed".into(),
-                };
-                let detail = if last.is_empty() {
-                    why.clone()
-                } else {
-                    format!("{why}: {last}")
-                };
-                self.board.update(name, |a| {
-                    a.status = "down".into();
-                    a.detail = detail.clone();
-                });
-                self.board.activity(name, "error", &detail);
-                self.note(
-                    name,
-                    "down",
-                    &format!(
-                        "{} is down: {detail}. Don't wait for it; do its part another way.",
-                        self.board.called(name)
-                    ),
-                );
+                self.ended(name, code);
                 return;
             }
         };
@@ -512,23 +550,26 @@ impl Swarm {
             json!({"session": session, "event": event.clone()}),
         );
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
-        let was_stalled = {
+        let unstuck = {
             let mut g = self.live.lock().unwrap();
             let Some(l) = g.get_mut(name) else { return };
             l.last_event = Instant::now();
-            let stalled = l.noted.as_deref() == Some("stalled");
+            let stalled = std::mem::take(&mut l.stalled);
             if stalled {
-                l.noted = None;
+                l.care.told = false;
             }
-            stalled
+            stalled.then_some(l.resume.is_some())
         };
-        if was_stalled {
-            self.board.post(
-                "board",
-                &self.coordinator,
-                &format!("{} is working again.", self.board.called(name)),
-                "system",
-            );
+        if let Some(again) = unstuck {
+            let called = self.board.called(name);
+            let text = if again {
+                format!(
+                    "{called} was stuck. Its turn is started again, and it carries on with its work."
+                )
+            } else {
+                format!("{called} is working again.")
+            };
+            self.board.post("board", &self.coordinator, &text, "system");
         }
         let s = |k: &str| {
             event
@@ -548,11 +589,16 @@ impl Swarm {
                     .get("opening_tokens")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
+                let failed = {
+                    let mut g = self.live.lock().unwrap();
+                    let Some(l) = g.get_mut(name) else { return };
+                    l.ready = true;
+                    l.session = Some(s("session")).filter(|s| !s.is_empty());
+                    l.care.failed.take()
+                };
                 self.board.update(name, |a| {
-                    a.status = "idle".into();
-                    a.detail = "waiting for messages".into();
                     a.context_max = ctx;
-                    a.context_used = opening;
+                    a.context_used = a.context_used.max(opening);
                     a.last_heard = board::now();
                 });
                 self.board.activity(
@@ -560,8 +606,12 @@ impl Swarm {
                     "step",
                     &format!("ready: {tools} tools, opening about {opening} tokens"),
                 );
-                self.flush(name);
+                match failed {
+                    Some(why) => self.server_down(name, "its model didn’t start", &why),
+                    None => self.is_back(name),
+                }
             }
+            "server" => self.server_news(name, &s("state"), &s("message")),
             "notice" => {
                 let m = s("message");
                 if m.to_lowercase().contains("mcp")
@@ -577,11 +627,14 @@ impl Swarm {
                         l.thinking = 0;
                         l.reply.clear();
                         l.posted = false;
+                        l.care.trouble = None;
+                        l.care.told = false;
                     }
                 }
                 self.board.update(name, |a| {
                     a.status = "working".into();
                     a.detail = "reading".into();
+                    a.why = String::new();
                     a.last_heard = board::now();
                 });
             }
@@ -709,25 +762,29 @@ impl Swarm {
             }
             "error" => {
                 let m = s("message");
-                self.board.activity(name, "error", &m);
-                let low = m.to_lowercase();
-                let unreachable = ["connect", "refused", "unreach", "timed out", "503", "502"]
-                    .iter()
-                    .any(|w| low.contains(w));
-                if unreachable || low.contains("server") {
-                    self.board.update(name, |a| {
-                        a.status = "error".into();
-                        a.detail = m.chars().take(160).collect();
-                    });
-                    let called = self.board.called(name);
-                    let why: String = m.chars().take(200).collect();
-                    let text = if unreachable {
-                        format!("{called} can't reach its model server ({why}). Don't wait for it.")
-                    } else {
-                        // The server is there and said no: that the conversation is too long for it, say.
-                        format!("{called} was stopped by an error: {why}. Don't wait for it.")
-                    };
-                    self.note(name, "error", &text);
+                if event.get("unreachable") == Some(&Value::Bool(true)) {
+                    self.server_down(name, "its model isn’t running", &m);
+                } else {
+                    self.board.activity(name, "error", &m);
+                    // The server is there and said no: that the conversation is too long for it, say.
+                    if m.to_lowercase().contains("server") {
+                        let short: String = m.chars().take(200).collect();
+                        if let Some(l) = self.live.lock().unwrap().get_mut(name) {
+                            l.care.trouble = Some(Trouble::Request);
+                        }
+                        self.board.update(name, |a| {
+                            a.status = "error".into();
+                            a.detail = short.chars().take(160).collect();
+                            a.why = m.clone();
+                        });
+                        let called = self.board.called(name);
+                        self.tell(
+                            name,
+                            &format!(
+                                "{called} was stopped by an error: {short}. Don't wait for it."
+                            ),
+                        );
+                    }
                 }
             }
             "turn_end" => self.turn_ended(name, &event),
@@ -736,10 +793,20 @@ impl Swarm {
     }
 
     fn turn_ended(self: &Arc<Self>, name: &str, event: &Value) {
+        let reason = event
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("done")
+            .to_string();
         let (reply, owed) = {
             let mut g = self.live.lock().unwrap();
             let Some(l) = g.get_mut(name) else { return };
             l.busy = false;
+            l.care.waiting = false;
+            l.care.cut_off = reason == "error";
+            if reason != "error" && reason != "cancelled" {
+                l.care.tries = 0;
+            }
             let reply = std::mem::take(&mut l.reply).trim().to_string();
             // A worker owes whoever gave it work a report, and every agent owes the person an answer.
             let owed: Vec<String> = if l.posted || reply.is_empty() {
@@ -770,23 +837,21 @@ impl Swarm {
                 "message",
             );
         }
-        let reason = event
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("done")
-            .to_string();
-        let was_error = {
-            let a = self.board.agent(name);
-            a.is_some_and(|a| a.status == "error")
-        };
+        // One in trouble stays so: what is wrong says more than how its turn ended.
+        let stays = self
+            .live
+            .lock()
+            .unwrap()
+            .get(name)
+            .is_some_and(|l| l.care.trouble.is_some());
         self.board.update(name, |a| {
-            if !(was_error && reason == "error") {
+            if !stays {
                 a.status = "idle".into();
+                a.detail = format!(
+                    "turn {} ended: {reason}",
+                    event.get("turn").and_then(Value::as_u64).unwrap_or(0)
+                );
             }
-            a.detail = format!(
-                "turn {} ended: {reason}",
-                event.get("turn").and_then(Value::as_u64).unwrap_or(0)
-            );
             a.question = None;
             a.last_heard = board::now();
         });
@@ -822,15 +887,8 @@ impl Swarm {
                     continue;
                 }
             }
-            match self.live.lock().unwrap().get_mut(&name) {
-                Some(l) => l.queue.push(m.clone()),
-                None => self
-                    .early
-                    .lock()
-                    .unwrap()
-                    .entry(name.clone())
-                    .or_default()
-                    .push(m.clone()),
+            if let Some(l) = self.live.lock().unwrap().get_mut(&name) {
+                l.queue.push(m.clone());
             }
             self.flush(&name);
         }
@@ -840,16 +898,16 @@ impl Swarm {
     fn flush(&self, name: &str) {
         let mut g = self.live.lock().unwrap();
         let Some(l) = g.get_mut(name) else { return };
-        if l.busy || l.queue.is_empty() || l.agent.is_none() {
+        if l.busy || !l.ready || l.agent.is_none() || l.care.holds() {
             return;
         }
-        if self
-            .board
-            .agent(name)
-            .is_some_and(|a| a.status == "starting")
-        {
+        // Word of the others' health is no reason to wake one that hasn't been given anything to do yet.
+        let worth_it = l.queue.iter().any(|m| l.woken || m.kind != "system");
+        if l.resume.is_none() && !worth_it {
             return;
         }
+        l.woken = true;
+        let resume = l.resume.take();
         let msgs = std::mem::take(&mut l.queue);
         // A task given to it is under way from here.
         for id in msgs.iter().filter_map(|m| m.task) {
@@ -861,7 +919,12 @@ impl Swarm {
                 self.board.move_task(id, "doing", None);
             }
         }
-        let mut text = String::from("New on the board for you:\n\n");
+        let mut text = resume
+            .as_ref()
+            .map_or(String::new(), |r| format!("{r}\n\n"));
+        if !msgs.is_empty() {
+            text.push_str("New on the board for you:\n\n");
+        }
         for line in std::mem::take(&mut l.news) {
             text.push_str(&format!("({line})\n\n"));
         }
@@ -885,32 +948,40 @@ impl Swarm {
             "(You are {}. Answer on the board: board_task for a task, board_post for anything else.)",
             self.board.called(name)
         ));
-        l.woken_by = msgs
-            .iter()
-            .map(|m| m.from.clone())
-            .filter(|f| f != "board")
-            .collect();
+        if resume.is_none() {
+            l.woken_by.clear();
+        }
+        l.woken_by
+            .extend(msgs.iter().map(|m| m.from.clone()).filter(|f| f != "board"));
         l.busy = true;
         let sent = l
             .agent
             .as_ref()
             .map(|a| a.send(&json!({"type": "request", "text": text})));
         if !matches!(sent, Some(Ok(()))) {
+            // Its Betty has just ended. They wait for the next one.
             l.busy = false;
+            l.resume = resume;
+            l.queue = msgs;
         }
     }
 
     fn check_health(self: &Arc<Self>) {
         let stalled: Vec<(String, u64)> = {
-            let g = self.live.lock().unwrap();
-            g.iter()
+            let mut g = self.live.lock().unwrap();
+            g.iter_mut()
                 .filter(|(_, l)| {
+                    // A big model takes minutes to load: waiting for it is no standstill.
                     l.busy
                         && l.agent.is_some()
+                        && !l.care.waiting
                         && l.last_event.elapsed() > self.stall
-                        && l.noted.as_deref() != Some("stalled")
+                        && !l.stalled
                 })
-                .map(|(n, l)| (n.clone(), l.last_event.elapsed().as_secs() / 60))
+                .map(|(n, l)| {
+                    l.stalled = true;
+                    (n.clone(), l.last_event.elapsed().as_secs() / 60)
+                })
                 .collect()
         };
         for (name, minutes) in stalled {
@@ -919,7 +990,7 @@ impl Swarm {
                 a.detail = format!("nothing from it for {minutes} min mid-turn");
             });
             let called = self.board.called(&name);
-            self.note(&name, "stalled", &format!("{called} has stalled: nothing from it for {minutes} minutes in the middle of a turn. Don't wait for it; its part may need doing another way."));
+            self.tell(&name, &format!("{called} has stalled: nothing from it for {minutes} minutes in the middle of a turn. Don't wait for it; its part may need doing another way."));
         }
     }
 
@@ -984,7 +1055,12 @@ impl Swarm {
     pub async fn stop(&self) {
         self.stopping
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let names: Vec<String> = self.live.lock().unwrap().keys().cloned().collect();
+        let names: Vec<String> = {
+            let g = self.live.lock().unwrap();
+            // Whatever waits to try again finds that it needn't.
+            g.values().for_each(|l| l.care.wake.notify_one());
+            g.keys().cloned().collect()
+        };
         for n in &names {
             self.board.update(n, |a| {
                 a.status = "stopped".into();
@@ -1013,7 +1089,7 @@ impl Swarm {
         let port = self.port;
         tauri::async_runtime::spawn(async move {
             for h in hosts {
-                ssh::unforward(&h, port).await;
+                ssh::close_way_back(&h, port).await;
             }
         });
     }

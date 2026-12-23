@@ -63,18 +63,62 @@ fn at_home(url: &str) -> bool {
     !host.is_empty() && (!host.contains('.') || host.ends_with(".local") || host.ends_with(".lan"))
 }
 
-/// Start or stop a profile's model server, for a profile that says how (Betty's `[server]` table). Returns what Betty
-/// said about it.
+/// Start or stop a profile's model server, or start it afresh, for a profile that says how (Betty's `[server]` table).
+/// Returns what Betty said about it.
 pub async fn server(host: Option<&str>, profile: &str, action: &str) -> Result<String, String> {
-    if !["start", "stop", "status"].contains(&action) {
-        return Err("Start, stop or status.".into());
+    if !["start", "stop", "restart", "status"].contains(&action) {
+        return Err("Start, stop, restart or status.".into());
     }
-    let betty = agent::betty_on(host);
-    // Its exit code goes first, so that all it said comes back when it couldn't, not just the last line.
+    betty_server(host, &format!("{action} -p {}", sh_quote(profile))).await
+}
+
+/// Put the commands that start a profile's model server, and stop it when that takes one, in the profile.
+pub async fn set_server(
+    host: Option<&str>,
+    profile: &str,
+    start: &str,
+    stop: &str,
+) -> Result<String, String> {
+    // `--start=…`: a command may begin with a dash.
+    let mut words = format!(
+        "setup -p {} {}",
+        sh_quote(profile),
+        sh_quote(&format!("--start={start}"))
+    );
+    if !stop.trim().is_empty() {
+        words.push_str(&format!(" {}", sh_quote(&format!("--stop={stop}"))));
+    }
+    betty_server(host, &words).await
+}
+
+/// How a model server is doing.
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct ServerState {
+    pub answering: bool,
+    /// Betty started it, and its process is still there.
+    pub running: bool,
+    pub can_start: bool,
+    /// It is on the computer its profile is on, rather than somewhere else on the network.
+    pub local: bool,
+}
+
+/// Look at a profile's model server, without asking for a password.
+pub async fn server_state(host: Option<&str>, profile: &str) -> Result<ServerState, String> {
     let script = format!(
-        "said=$({betty} server {action} -p {} 2>&1); echo $?; printf '%s' \"$said\"",
+        "{} server status --json -p {}",
+        agent::betty_on(host),
         sh_quote(profile)
     );
+    let said = agent::run_quiet(host, &script).await?;
+    serde_json::from_slice(&said).map_err(|e| e.to_string())
+}
+
+/// `betty server WORDS`, with all it said when it couldn't, not just the last line.
+async fn betty_server(host: Option<&str>, words: &str) -> Result<String, String> {
+    let betty = agent::betty_on(host);
+    // Its exit code goes first.
+    let script = format!("said=$({betty} server {words} 2>&1); echo $?; printf '%s' \"$said\"");
     let limit = std::time::Duration::from_secs(960);
     let out = agent::run_for(host, &script, None, limit, false).await?;
     let out = String::from_utf8_lossy(&out);

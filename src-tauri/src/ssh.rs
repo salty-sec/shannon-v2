@@ -92,13 +92,44 @@ pub async fn connect(host: &str, quiet: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Take back a port forwarded from `host` (`-R`): on a shared connection it would otherwise stay after what asked for it.
-pub async fn unforward(host: &str, port: u16) {
+/// Let programs on `host` reach a port of this computer, and say at which port they find it there. That one is picked
+/// on the other side, anew for every connection: a connection that broke off may keep the old one taken long after.
+/// Asked again on the same connection, the answer is the same.
+pub async fn open_way_back(host: &str, port: u16) -> Result<u16, String> {
+    let out = control(host, "forward")
+        .args(["-R", &way_back(port)])
+        .arg(host)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("couldn't start ssh: {e}"))?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    let picked = said
+        .trim()
+        .lines()
+        .last()
+        .and_then(|l| l.trim().parse().ok());
+    picked.filter(|_| out.status.success()).ok_or_else(|| {
+        let why = String::from_utf8_lossy(&out.stderr);
+        format!(
+            "its SSH server doesn't let it reach the board ({})",
+            why.trim().lines().last().unwrap_or("no port forwarded")
+        )
+    })
+}
+
+/// Take that back: on a shared connection it would otherwise stay after what asked for it.
+pub async fn close_way_back(host: &str, port: u16) {
     let _ = control(host, "cancel")
-        .args(["-R", &format!("127.0.0.1:{port}:127.0.0.1:{port}")])
+        .args(["-R", &way_back(port)])
         .arg(host)
         .status()
         .await;
+}
+
+fn way_back(port: u16) -> String {
+    format!("127.0.0.1:0:127.0.0.1:{port}")
 }
 
 /// What a login goes to: a computer, or a stand-in for one in the tests.
@@ -181,7 +212,7 @@ fn socket(host: &str) -> PathBuf {
     sockets.join(format!("{name:016x}"))
 }
 
-/// A word to the shared connection itself (`check`, `cancel`).
+/// A word to the shared connection itself (`check`, `forward`, `cancel`).
 fn control(host: &str, word: &str) -> Command {
     let mut cmd = Command::new("ssh");
     cmd.arg("-o")
@@ -193,7 +224,8 @@ fn control(host: &str, word: &str) -> Command {
     cmd
 }
 
-async fn is_open(host: &str) -> bool {
+/// Whether there is a connection to `host` now.
+pub async fn is_open(host: &str) -> bool {
     socket(host).exists()
         && control(host, "check")
             .arg(host)
@@ -316,6 +348,34 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a, socket("me@one"));
         assert_eq!(a.file_name().unwrap().len(), 16);
+    }
+
+    /// Against a real server, like `real_logins` below.
+    #[tokio::test]
+    #[ignore]
+    async fn real_way_back() {
+        let host = std::env::var("SHANNON_TEST_SSH").expect("SHANNON_TEST_SSH");
+        let board = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = board.local_addr().unwrap().port();
+        connect(&host, true).await.unwrap();
+        let there = open_way_back(&host, port).await.unwrap();
+        assert_eq!(open_way_back(&host, port).await, Ok(there));
+        let greeting = std::thread::spawn(move || {
+            use std::io::Write;
+            board.accept().unwrap().0.write_all(b"hello\n").unwrap();
+        });
+        let said = crate::agent::run_quiet(
+            Some(&host),
+            &format!("bash -c 'head -1 < /dev/tcp/127.0.0.1/{there}'"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(said, b"hello\n");
+        greeting.join().unwrap();
+        close_way_back(&host, port).await;
+        let shut = format!("bash -c 'exec 3< /dev/tcp/127.0.0.1/{there}'");
+        assert!(crate::agent::run_quiet(Some(&host), &shut).await.is_err());
+        let _ = control(&host, "exit").arg(&host).status().await;
     }
 
     /// Against a real server: `SHANNON_TEST_SSH=user@host cargo test real_logins -- --ignored --nocapture`, then count the

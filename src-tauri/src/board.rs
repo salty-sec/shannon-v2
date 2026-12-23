@@ -48,9 +48,16 @@ pub struct AgentInfo {
     pub role: String,
     pub machine: String,
     pub model: String,
-    /// starting, idle, working, stalled, down, error, stopped
+    /// starting, idle, working, recovering (it went down and is being brought back), stalled, down, error, stopped
     pub status: String,
+    /// When that began (seconds since the epoch).
+    pub since: f64,
     pub detail: String,
+    /// What went wrong, in full: the end of its model server's log, say. For the person, never told to the models.
+    pub why: String,
+    /// What the person can do about it, when that is more than trying again: `sign-in` (its computer wants a password)
+    /// or `setup` (nobody has said how its model server is started). Empty otherwise.
+    pub needs: String,
     /// The prompt's size at the agent's last model call, and its context window (0 when unknown).
     pub context_used: u64,
     pub context_max: u64,
@@ -289,7 +296,8 @@ impl Board {
     }
 
     /// Put an agent on the board, with the secret its MCP address carries.
-    pub fn add_agent(&self, info: AgentInfo, key: String) {
+    pub fn add_agent(&self, mut info: AgentInfo, key: String) {
+        info.since = now();
         let mut g = self.inner.lock().unwrap();
         g.keys.insert(key, info.name.clone());
         g.agents.insert(info.name.clone(), info.clone());
@@ -301,7 +309,11 @@ impl Board {
     pub fn update(&self, name: &str, change: impl FnOnce(&mut AgentInfo)) -> Option<AgentInfo> {
         let mut g = self.inner.lock().unwrap();
         let a = g.agents.get_mut(name)?;
+        let was = a.status.clone();
         change(a);
+        if a.status != was {
+            a.since = now();
+        }
         let info = a.clone();
         drop(g);
         self.emit(json!({"type": "agent", "agent": info}));
@@ -959,7 +971,7 @@ fn tools(person: &str) -> Value {
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
         {"name": "board_read", "description": "Read the board's recent messages: those sent to you or to everyone, and those you sent, oldest first. `since` (a message id) returns only newer ones.",
          "inputSchema": {"type": "object", "properties": {"since": {"type": "integer"}, "limit": {"type": "integer", "description": "At most this many (default 30)."}}}, "annotations": ro},
-        {"name": "board_agents", "description": "List the agents on the board and how each is doing: role, machine, model, status (idle, working, stalled, down or error), how full its context is, and when it was last heard from.",
+        {"name": "board_agents", "description": "List the agents on the board and how each is doing: role, machine, model, status (idle, working, starting, recovering, stalled, down or error; one that is starting or recovering gets its messages when it is ready), how full its context is, and when it was last heard from.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
         {"name": "board_watch", "description": "See what one agent has been doing lately: its status, how full its context is, and its recent tool calls, replies and errors. Use it to check on an agent before waiting for it.",
          "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "limit": {"type": "integer", "description": "How many recent entries (default 15)."}}, "required": ["agent"]}, "annotations": ro},
