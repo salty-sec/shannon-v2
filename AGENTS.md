@@ -19,14 +19,20 @@ carries on as its own project. The lessons that carried over are listed in `docs
 - `phone.rs` is the phone's side of the link, and decides what becomes a notification. It has nothing of Android's in
   it; `device.rs` does, and calls the Kotlin in `src-tauri/gen/android/app/src/main/java/dev/shannon/phone/`.
 - `src/` is the desktop's interface and `src/phone/` the phone's. They share `state.ts` (Betty's events folded into a
-  conversation), `swarm.ts` and the Markdown reader. `src/main.tsx` picks one by asking which back end is there.
+  conversation), `team.ts` (the swarm), `styles.css`, the companions, the transcript and the swarm's wire. `phone.css`
+  goes on top and fits them to a phone, so a change to the desktop's look reaches the phone too: look at both. The
+  phone's own look (`src/phone/look.ts`) follows the computer's palette until one is picked on the phone.
+  `src/main.tsx` picks an interface by asking which back end is there.
 
 ## Where the work stands
 
 - **Milestone 5 (this app, on Tauri): built**, with the gaps that `README.md` lists.
-- **The phone app: built** (`docs/phone.md`, `docs/phone-protocol.md`). It wears the "Quiet" look that was chosen for
-  Shannon v2 (Inter, neutral surfaces, one indigo accent, amber for what needs the person). The desktop still wears the
-  first Shannon's palettes. Betty has no per-hunk accept and reject yet, so the phone's review of changes only shows them.
+- **The design pass: built** (pull request 3). Five palettes with a light and a dark side, glass, companions, lights that
+  move while a model works. It was merged into the milestone's branch just after that branch went into `main`, so it
+  reached `main` only with the phone app (pull request 4).
+- **The phone app: built** (`docs/phone.md`, `docs/phone-protocol.md`), and wears that same design. Its maintainer wants
+  it to have Shannon's flair, motion and finish. Betty has no per-hunk accept and reject yet, so the phone's review of
+  changes only shows them.
 
 ## Working rules
 

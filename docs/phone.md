@@ -6,7 +6,12 @@ is a window onto it.
 
 It is an Android app, made for and measured on a Pixel 9a's screen; it needs Android 11 or newer.
 
-<img src="images/phone-question.webp" width="190" alt="A conversation asking whether it may change a file, with Allow, Allow for this session and Deny"> <img src="images/phone-swarm.webp" width="190" alt="The swarm board: messages between you, the coordinator and the workers"> <img src="images/phone-files.webp" width="190" alt="Files the agents sent, with Open, Share and Save"> <img src="images/phone-question-dark.webp" width="190" alt="The same question in the dark theme">
+<img src="images/phone-motion.webp" width="300" alt="A recording: a task is typed, the model works on it, asks before it changes a file, and finishes">
+
+It wears Shannon's own look: the same five palettes in light and dark, the same companions, and the same moving parts.
+The recording and the pictures in this file use made-up conversations.
+
+<img src="images/phone-home.webp" width="190" alt="Home, with a box to start work and the conversations below it"> <img src="images/phone-question.webp" width="190" alt="A conversation asking whether it may change a file"> <img src="images/phone-swarm.webp" width="190" alt="The swarm: the agents around their coordinator, and the board"> <img src="images/phone-home-light.webp" width="190" alt="Home in the light theme">
 
 ## How it connects
 
@@ -27,7 +32,7 @@ networks, so it wouldn't work either.
 
 On your computer:
 
-1. Open Shannon and choose **Phone** at the bottom of the sidebar.
+1. Open Shannon, then **Settings**, then **Phone**.
 2. Turn on **Let my phone connect**. It lists the addresses your computer has; the one marked VPN works away from home.
 3. Press **Show a code**. The code pairs one phone, and works for ten minutes.
 
@@ -76,19 +81,26 @@ its password somewhere safe: without them, no update installs over the app again
 
 ## What it does
 
-- **Sessions** lists the conversations, the ones that need you first. Open one to read along while the model works,
-  allow or deny a step, answer a question, look over a plan, send another message or stop the turn. **Review** shows
-  what changed in each file. The gauge at the top opens the details: how full the context is, the model, the
-  permission mode and the effort level.
-- **Swarm** shows the board as the agents write on it, and how each agent is doing. Tap an agent to read its whole
-  conversation. You can write to one of them or to everyone, stop the swarm, and start the last one again. Setting one
-  up is done on the computer.
+- **Home** starts work and lists the conversations, the ones that need you first. Type what you want, and pick the
+  computer, folder and model under the box. Open a conversation to read along while the model works, allow or deny a
+  step, answer a question, look over a plan, send another message or stop the turn. **Review** shows what changed in
+  each file. The gauge at the top opens the details, such as how full the context is.
+- **Swarm** shows the agents around their coordinator, with a light running along the wire when a message passes, the
+  board as they write on it, and the list of tasks. Tap an agent to read its whole conversation. You can write to one
+  of them or to everyone, stop the swarm, and start the last one again. Setting one up is done on the computer.
 - **Files** has what the agents sent you, and the files on the swarm's board. **Save** puts one in the phone's
   Downloads.
-- **Settings** has two switches. **Tell me when something needs me** keeps the app connected while it is closed, and
-  notifies you when an agent asks something, finishes, or sends a file. Android shows a small notification for as long
-  as it is on. Swiping the app out of the recent apps ends it until you open the app again. **Save files as they
-  arrive** puts files in Downloads without asking.
+- **Settings** has the looks, the companion, and two switches. **Tell me when something needs me** keeps the app
+  connected while it is closed, and notifies you when an agent asks something, finishes, or sends a file. Android shows
+  a small notification for as long as it is on. Swiping the app out of the recent apps ends it until you open the app
+  again. **Save files as they arrive** puts files in Downloads without asking.
+
+## How it looks
+
+The phone wears the palette and the companion that Shannon wears on your computer, until you pick others in the phone's
+own **Settings**. Before it is paired it wears Aurora. Light and dark follow the phone unless you choose one. **Motion**
+turns the movement off, and so does Android's own "Remove animations". The background only moves while a model works, to
+spare the battery.
 
 Conversations started on the phone also show up in Shannon's window, and the other way round.
 
