@@ -620,11 +620,15 @@ async fn call(hub: &Arc<Hub>, method: &str, params: Value) -> Result<Value, Stri
         "start_session" => {
             let start: Start = parse(params)?;
             // The next new conversation, on any screen, starts from this one's choices.
-            let _ = store::save(
-                "last-session",
-                &json!({"host": start.host.clone().unwrap_or_default(), "cwd": start.cwd,
-                        "profile": start.profile, "mode": start.mode.clone().unwrap_or_else(|| "default".into())}),
-            );
+            let mut last = store::load("last-session");
+            if !last.is_object() {
+                last = json!({});
+            }
+            last["host"] = json!(start.host.clone().unwrap_or_default());
+            last["cwd"] = json!(start.cwd);
+            last["profile"] = json!(start.profile);
+            last["mode"] = json!(start.mode.clone().unwrap_or_else(|| "default".into()));
+            let _ = store::save("last-session", &last);
             return hub.start(start).await.map(|id| json!(id));
         }
         "swarm_start" => {
@@ -642,9 +646,19 @@ async fn call(hub: &Arc<Hub>, method: &str, params: Value) -> Result<Value, Stri
             let mut v = hub.state().await;
             v["last_session"] = store::load("last-session");
             v["saved_swarm"] = json!(saved_swarm());
+            // The phone wears what Shannon wears, until it's given a look of its own.
+            let s = store::load("settings");
+            v["settings"] = json!({"you": s["you"], "companion": s["companion"],
+                                   "palette": s["look"]["palette"], "machines": s["machines"]});
             Ok(v)
         }
-        "profiles" => profiles(Some(p.host.as_str()).filter(|h| !h.trim().is_empty())).await,
+        "profiles" => {
+            profiles(
+                Some(p.host.as_str()).filter(|h| !h.trim().is_empty()),
+                false,
+            )
+            .await
+        }
         "send" => hub.send(&p.session, p.message).await.map(|()| Value::Null),
         "stop_session" => {
             hub.stop(&p.session).await;
@@ -656,8 +670,7 @@ async fn call(hub: &Arc<Hub>, method: &str, params: Value) -> Result<Value, Stri
         }
         "swarm_post" => {
             let s = hub.swarm().await.ok_or("No swarm is running.")?;
-            s.post(&p.to, &p.text);
-            Ok(Value::Null)
+            s.post(&p.to, &p.text).map(|_| Value::Null)
         }
         "swarm_file" => hub.swarm_file(&p.name).await.map(|t| json!(t)),
         "fetch" => hub.fetch(&p.session, &p.path).await.map(|f| json!(f)),

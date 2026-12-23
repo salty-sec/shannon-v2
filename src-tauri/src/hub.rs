@@ -9,6 +9,7 @@ use crate::{
     agent::{Agent, Launch, Output, state_dir},
     board::{Emit, now},
     outbox::{self, Outbox, Sender, Sent},
+    store,
     swarm::{Swarm, SwarmConfig, write_private},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,9 @@ pub struct Start {
     pub host: Option<String>,
     #[serde(default)]
     pub resume: Option<String>,
+    /// What the person wants to be called; the settings' answer when it isn't given.
+    #[serde(default)]
+    pub person: Option<String>,
 }
 
 /// Something in a conversation that waits for the person.
@@ -113,6 +117,13 @@ fn first_line(text: &str, most: usize) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or("");
     line.chars().take(most).collect()
+}
+
+/// What the person wants to be called, as the settings have it.
+fn called() -> Option<String> {
+    let s = store::load("settings");
+    let you = text_of(&s, "you").trim();
+    (!you.is_empty()).then(|| you.to_string())
 }
 
 fn text_of<'a>(e: &'a Value, k: &str) -> &'a str {
@@ -344,6 +355,13 @@ impl Hub {
         if let Some(r) = some(&s.resume) {
             args.extend(["--resume".to_string(), r]);
         }
+        let person = some(&s.person).or_else(called);
+        if let Some(p) = &person {
+            args.extend([
+                "--append-prompt".to_string(),
+                format!("The person you're working with is called {}.", p.trim()),
+            ]);
+        }
         let mut forward_ports = Vec::new();
         if self.sending.load(Ordering::SeqCst) {
             let port = self.outbox.serve().await?;
@@ -542,6 +560,13 @@ impl Hub {
             .unwrap()
             .sessions
             .retain(|id, _| !id.starts_with("swarm:"));
+    }
+
+    /// The computer (None: this one) and folder a conversation works in.
+    pub fn place(&self, session: &str) -> Option<(Option<String>, String)> {
+        let g = self.log.lock().unwrap();
+        let s = g.sessions.get(session)?.summary.as_ref()?;
+        Some(((!s.host.is_empty()).then(|| s.host.clone()), s.cwd.clone()))
     }
 
     pub async fn swarm(&self) -> Option<Arc<Swarm>> {

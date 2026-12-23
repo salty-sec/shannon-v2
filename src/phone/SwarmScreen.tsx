@@ -1,7 +1,8 @@
 // The swarm on a phone: how each agent is doing, the board they talk on, and writing to them.
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { BoardAgent, BoardMessage } from '../api'
-import { kTokens, type Conversation } from '../state'
+import { kTokens } from '../format'
+import type { Conversation } from '../state'
 import { home } from './link'
 import { Empty, Icon, Top, ago, go, plural } from './parts'
 import { Composer } from './Session'

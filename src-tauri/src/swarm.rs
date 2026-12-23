@@ -8,8 +8,9 @@
 //! waits on it.
 
 use crate::{
-    agent::{self, Agent, Launch, Output, expand_home, sh_quote},
+    agent::{self, Agent, Launch, Output},
     board::{self, AgentInfo, Board, Emit, Message, Question},
+    files::Folder,
     outbox::{self, Outbox, Sender},
 };
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ use tokio::sync::{mpsc, oneshot};
 /// One agent in a swarm, as the person sets it up.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentSpec {
+    /// What it's called, to begin with (it can be renamed while the swarm runs).
     pub name: String,
     /// "coordinator" or "worker".
     pub role: String,
@@ -45,6 +47,9 @@ pub struct AgentSpec {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SwarmConfig {
     pub agents: Vec<AgentSpec>,
+    /// What the person wants to be called; empty when they haven't said.
+    #[serde(default)]
+    pub person: String,
     /// Minutes mid-turn with nothing from an agent before the board calls it stalled.
     #[serde(default = "default_stall")]
     pub stall_minutes: f64,
@@ -57,23 +62,26 @@ fn default_stall() -> f64 {
 const COORDINATOR: &str = "# Your part in a team
 
 You are `{name}`, the coordinator of a small team of agents. Each agent runs on its own computer with its own model,
-and you reach one another only through the message board: the board_* tools. The person who set up the team watches
-the board and gives you tasks there.
+and you reach one another only through the message board: the board_* tools. {person} set up the team, watches the
+board and gives you tasks there.
 
 - When a task arrives, look at who is on the board (board_agents) and split the task into pieces that can be done
-  separately. Give each worker one clear, self-contained piece with board_post: what to make, the exact file names,
-  the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too.
-- The others can't see your folder, and you can't see theirs. Work moves between computers only as board files
-  (board_put_file, board_get_file).
+  separately. Give each worker one clear, self-contained piece with board_assign: what to make, the exact file names,
+  the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too, and
+  assign it to yourself, so the shared task list shows the whole job.
+- The others can't see your folder, and you can't see theirs. Work moves between computers only as board files:
+  board_put_file with a `path` sends a file from your folder, and board_get_file with `save_as` saves one into it.
+  Neither goes through your context, so never copy a file by reading it and writing it out again.
 - After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
   when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
   over and over.
 - Agents differ in speed. One that board_agents shows as working and heard from recently is busy, not stuck; give
   the slower ones the pieces that reward careful thought. One that is down, stalled or in error won't answer: do its
   piece yourself or give it to another worker, and say so on the board.
-- Check what comes back: put the pieces together here and run them, and send a piece back with what's wrong if it
-  doesn't work.
-- When the whole task is done and checked, put the finished files on the board and post a short report to \"person\":
+- Check what comes back: put the pieces together here and run them. If a piece doesn't work, send it back with what's
+  wrong (board_post), or assign the fix.
+- Mark your own tasks done as you finish them (board_task).
+- When the whole task is done and checked, put the finished files on the board and post a short report to \"{to_person}\":
   what was built, how you checked it, and which board files hold it.
 - Keep messages short and concrete; code and long text go in files. Post only when you have work to give, a result,
   a question or a problem: no thanks or acknowledgements, since every message wakes whoever it goes to.";
@@ -85,11 +93,12 @@ reach one another only through the message board: the board_* tools. The coordin
 tasks there.
 
 - Do the task you're given here, in this folder, and check it: run it, run its tests.
-- Hand your work over as board files (board_put_file), named as the task asks, then post a short report to
-  `{coordinator}` with board_post: what you made, the file names, and how you checked it.
-- The others can't see this folder; files from them come through board_get_file.
-- If the task is unclear or can't be done as asked, ask `{coordinator}` (your question tool reaches them) or say so
-  with board_post, rather than guessing.
+- Hand your work over as board files, named as the task asks (board_put_file with the file's `path`: don't write it
+  out again), then mark the task done with board_task: what you made, the file names, and how you checked it.
+  `{coordinator}` hears of it at once.
+- The others can't see this folder; files from them come through board_get_file (`save_as` puts one in your folder).
+- If the task is unclear, ask `{coordinator}` (your question tool reaches them) rather than guessing. If it can't be
+  done, mark it blocked with board_task and say why.
 - After reporting, end your turn. You are woken when the next message arrives for you.
 - Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
   whoever it goes to.";
@@ -105,6 +114,8 @@ struct Live {
     spec: AgentSpec,
     busy: bool,
     queue: Vec<Message>,
+    /// Who has been renamed since it was last written to; it hears with its next message, so a new name wakes nobody.
+    news: Vec<String>,
     posted: bool,
     woken_by: BTreeSet<String>,
     reply: String,
@@ -123,6 +134,8 @@ pub struct Swarm {
     coordinator: String,
     stall: Duration,
     stop_server: Mutex<Option<oneshot::Sender<()>>>,
+    /// Where each agent works: its computer (None: this one) and folder, for looking at its files.
+    places: Mutex<HashMap<String, (Option<String>, String)>>,
     emit: Emit,
     /// Where agents' files for the person go, when they can send any.
     outbox: Option<Arc<Outbox>>,
@@ -132,6 +145,27 @@ pub struct Swarm {
 
 fn session_of(name: &str) -> String {
     format!("swarm:{name}")
+}
+
+/// What Shannon knows an agent by while the swarm runs: its name as it starts out, fit for a file's name and an address.
+fn id_for(name: &str, taken: &BTreeSet<String>) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let id = words.join("-");
+    let id = if id.is_empty() { "agent".into() } else { id };
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                id.clone()
+            } else {
+                format!("{id}-{n}")
+            }
+        })
+        .find(|id| !taken.contains(id) && !["person", "all", "board"].contains(&id.as_str()))
+        .unwrap_or(id)
 }
 
 impl Swarm {
@@ -148,27 +182,37 @@ impl Swarm {
         if coordinators.len() != 1 {
             return Err("A swarm needs exactly one coordinator.".into());
         }
-        let mut names = BTreeSet::new();
+        let person = config.person.trim().to_string();
+        let (mut names, mut ids) = (BTreeSet::new(), BTreeSet::new());
+        // Each agent's id, and what it's called.
+        let mut team: Vec<(String, AgentSpec)> = Vec::new();
         for a in &config.agents {
-            let ok = !a.name.is_empty()
-                && a.name.len() <= 32
-                && a.name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                && !["all", "person", "board"].contains(&a.name.as_str());
-            if !ok {
+            let spec = AgentSpec {
+                name: a.name.trim().into(),
+                ..a.clone()
+            };
+            board::good_name(&spec.name)?;
+            if !names.insert(board::plain(&spec.name)) {
+                return Err(format!("Two agents are called {}.", spec.name));
+            }
+            if board::plain(&spec.name) == board::plain(&person) {
                 return Err(format!(
-                    "{:?} can't be an agent's name: use letters, digits, - and _.",
-                    a.name
+                    "{} is what you’re called, so an agent can’t be.",
+                    spec.name
                 ));
             }
-            if !names.insert(a.name.clone()) {
-                return Err(format!("Two agents are called {}.", a.name));
-            }
+            let id = id_for(&spec.name, &ids);
+            ids.insert(id.clone());
+            team.push((id, spec));
         }
-        let coordinator = coordinators[0].name.clone();
+        let coordinator = team
+            .iter()
+            .find(|(_, a)| a.role == "coordinator")
+            .map(|(id, _)| id.clone())
+            .unwrap_or_default();
         let (deliver, mut delivered) = mpsc::unbounded_channel::<Message>();
         let board = Board::new(emit.clone(), deliver);
+        board.rename("person", &person)?;
         let (port, stop) = board::serve(board.clone()).await?;
         let swarm = Arc::new(Swarm {
             board: board.clone(),
@@ -177,15 +221,24 @@ impl Swarm {
             coordinator: coordinator.clone(),
             stall: Duration::from_secs_f64(config.stall_minutes.max(0.5) * 60.0),
             stop_server: Mutex::new(Some(stop)),
+            places: Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
             outbox,
         });
-        for spec in &config.agents {
+        let s = Arc::downgrade(&swarm);
+        board.with_folders(Arc::new(move |id: &str| {
+            let (host, dir) = s.upgrade()?.place(id)?;
+            Some(Folder { host, dir })
+        }));
+        let mut keys = Vec::new();
+        for (seat, (id, spec)) in team.iter().enumerate() {
             let key = uuid::Uuid::new_v4().simple().to_string();
             board.add_agent(
                 AgentInfo {
-                    name: spec.name.clone(),
+                    name: id.clone(),
+                    called: spec.name.clone(),
+                    seat,
                     role: spec.role.clone(),
                     machine: if spec.machine.is_empty() {
                         if spec.host.is_empty() {
@@ -202,26 +255,33 @@ impl Swarm {
                         spec.model.clone()
                     },
                     status: "starting".into(),
-                    session: session_of(&spec.name),
+                    session: session_of(id),
+                    host: spec.host.trim().into(),
+                    profile: spec.profile.clone(),
                     ..Default::default()
                 },
                 key.clone(),
             );
+            keys.push(key);
+        }
+        for ((id, spec), key) in team.into_iter().zip(keys) {
             let s = swarm.clone();
-            let spec = spec.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = s.launch(&spec, port, &key).await {
-                    s.board.update(&spec.name, |a| {
+                if let Err(e) = s.launch(&id, &spec, port, &key).await {
+                    s.board.update(&id, |a| {
                         a.status = "down".into();
                         a.detail = e.clone();
                     });
                     s.board
-                        .activity(&spec.name, "error", &format!("couldn't start: {e}"));
-                    if spec.name != s.coordinator {
+                        .activity(&id, "error", &format!("couldn't start: {e}"));
+                    if id != s.coordinator {
                         s.note(
-                            &spec.name,
+                            &id,
                             "down",
-                            &format!("{} couldn't start ({e}). Don't wait for it.", spec.name),
+                            &format!(
+                                "{} couldn't start ({e}). Don't wait for it.",
+                                s.board.called(&id)
+                            ),
                         );
                     }
                 }
@@ -248,6 +308,7 @@ impl Swarm {
 
     async fn launch(
         self: &Arc<Self>,
+        id: &str,
         spec: &AgentSpec,
         port: u16,
         key: &str,
@@ -260,7 +321,7 @@ impl Swarm {
             let port = o.serve().await?;
             let key = o.allow(Sender {
                 from: spec.name.clone(),
-                session: session_of(&spec.name),
+                session: session_of(id),
                 host: host.clone(),
                 cwd: spec.workdir.clone(),
             });
@@ -271,22 +332,17 @@ impl Swarm {
             None => {
                 let dir = agent::state_dir().join("swarm");
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                let path = dir.join(format!("{}.toml", spec.name));
+                let path = dir.join(format!("{id}.toml"));
                 write_private(&path, &settings)?;
-                let wd = expand_home(&spec.workdir);
+                let wd = agent::local_dir(&spec.workdir).display().to_string();
                 std::fs::create_dir_all(&wd).map_err(|e| format!("couldn't make {wd}: {e}"))?;
                 (path.display().to_string(), wd)
             }
             Some(h) => {
-                let wd = if let Some(rest) = spec.workdir.strip_prefix("~/") {
-                    format!("$HOME/{}", sh_quote(rest))
-                } else {
-                    sh_quote(&spec.workdir)
-                };
+                let wd = agent::remote_dir(&spec.workdir);
                 let script = format!(
-                    "set -e; d=\"$HOME/.local/state/shannon-v2/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{name}.toml\"; \
-                     cd {wd} && pwd; echo \"$d/{name}.toml\"",
-                    name = spec.name
+                    "set -e; d=\"$HOME/.local/state/shannon-v2/swarm\"; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{id}.toml\"; \
+                     cd {wd} && pwd; echo \"$d/{id}.toml\""
                 );
                 let out = agent::run(Some(h), &script, Some(&settings)).await?;
                 let mut lines = out.lines();
@@ -295,14 +351,28 @@ impl Swarm {
                 (path, wd)
             }
         };
+        self.places
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), (host.clone(), workdir.clone()));
         let role = if spec.role == "coordinator" {
             COORDINATOR
         } else {
             WORKER
         };
+        let person = self.board.called("person");
         let mut role = role
-            .replace("{name}", &spec.name)
-            .replace("{coordinator}", &self.coordinator);
+            .replace("{name}", &self.board.called(id))
+            .replace("{coordinator}", &self.board.called(&self.coordinator))
+            .replace("{to_person}", &person)
+            .replace(
+                "{person}",
+                &if person == "person" {
+                    "The person you work for".to_string()
+                } else {
+                    format!("{person}, the person you work for,")
+                },
+            );
         if self.outbox.is_some() {
             role.push_str(SENDING);
         }
@@ -322,17 +392,13 @@ impl Swarm {
         let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
         let agent = Agent::start(&launch, tx)?;
         self.live.lock().unwrap().insert(
-            spec.name.clone(),
+            id.to_string(),
             Live {
                 agent: Some(agent),
                 spec: spec.clone(),
                 busy: false,
-                queue: self
-                    .early
-                    .lock()
-                    .unwrap()
-                    .remove(&spec.name)
-                    .unwrap_or_default(),
+                queue: self.early.lock().unwrap().remove(id).unwrap_or_default(),
+                news: Vec::new(),
                 posted: false,
                 woken_by: BTreeSet::new(),
                 reply: String::new(),
@@ -343,13 +409,18 @@ impl Swarm {
             },
         );
         let s = self.clone();
-        let name = spec.name.clone();
+        let name = id.to_string();
         tauri::async_runtime::spawn(async move {
             while let Some(out) = rx.recv().await {
                 s.handle(&name, out);
             }
         });
         Ok(())
+    }
+
+    /// The computer and folder an agent works in.
+    pub fn place(&self, name: &str) -> Option<(Option<String>, String)> {
+        self.places.lock().unwrap().get(name).cloned()
     }
 
     /// Post the board's own note about an agent's health to the coordinator (once per state).
@@ -368,7 +439,26 @@ impl Swarm {
         } else {
             self.coordinator.as_str()
         };
-        self.board.post("board", to, text, "system");
+        // What it leaves unfinished, so its work can go to someone else.
+        let open = self.board.open_tasks(about);
+        let text = if open.is_empty() {
+            text.to_string()
+        } else {
+            let list: Vec<String> = open
+                .iter()
+                .map(|t| format!("{} ({})", t.id, t.title))
+                .collect();
+            format!(
+                "{text}\n\nIt had {}: {}.",
+                if open.len() == 1 {
+                    "this task"
+                } else {
+                    "these tasks"
+                },
+                list.join(", ")
+            )
+        };
+        self.board.post("board", to, &text, "system");
     }
 
     fn handle(self: &Arc<Self>, name: &str, out: Output) {
@@ -432,7 +522,8 @@ impl Swarm {
                     name,
                     "down",
                     &format!(
-                        "{name} is down: {detail}. Don't wait for it; do its part another way."
+                        "{} is down: {detail}. Don't wait for it; do its part another way.",
+                        self.board.called(name)
                     ),
                 );
                 return;
@@ -458,7 +549,7 @@ impl Swarm {
             self.board.post(
                 "board",
                 &self.coordinator,
-                &format!("{name} is working again."),
+                &format!("{} is working again.", self.board.called(name)),
                 "system",
             );
         }
@@ -540,9 +631,14 @@ impl Swarm {
             }
             "tool_call" => {
                 let tool = s("name");
-                if tool.ends_with("board_post")
-                    && let Some(l) = self.live.lock().unwrap().get_mut(name)
-                {
+                // Marking a task done or blocked tells whoever gave it, as a message does.
+                let told = tool.ends_with("board_post")
+                    || (tool.ends_with("board_task")
+                        && matches!(
+                            event.pointer("/args/status").and_then(Value::as_str),
+                            Some("done" | "blocked")
+                        ));
+                if told && let Some(l) = self.live.lock().unwrap().get_mut(name) {
                     l.posted = true;
                 }
                 let short = tool.trim_start_matches("mcp__board__").to_string();
@@ -616,6 +712,7 @@ impl Swarm {
                 } else {
                     self.coordinator.clone()
                 };
+                let asked = self.board.called(&to);
                 let q = Question {
                     id: s("id"),
                     text: s("question"),
@@ -624,7 +721,7 @@ impl Swarm {
                 };
                 self.board.update(name, |a| {
                     a.question = Some(q.clone());
-                    a.detail = format!("waiting for an answer from {to}");
+                    a.detail = format!("waiting for an answer from {asked}");
                 });
                 let mut text = q.text.clone();
                 if !options.is_empty() {
@@ -636,30 +733,24 @@ impl Swarm {
             "error" => {
                 let m = s("message");
                 self.board.activity(name, "error", &m);
-                let unreachable = [
-                    "connect",
-                    "refused",
-                    "unreachable",
-                    "timed out",
-                    "503",
-                    "502",
-                    "server",
-                ]
-                .iter()
-                .any(|w| m.to_lowercase().contains(w));
-                if unreachable {
+                let low = m.to_lowercase();
+                let unreachable = ["connect", "refused", "unreach", "timed out", "503", "502"]
+                    .iter()
+                    .any(|w| low.contains(w));
+                if unreachable || low.contains("server") {
                     self.board.update(name, |a| {
                         a.status = "error".into();
                         a.detail = m.chars().take(160).collect();
                     });
-                    self.note(
-                        name,
-                        "error",
-                        &format!(
-                            "{name} can't reach its model server ({}). Don't wait for it.",
-                            m.chars().take(200).collect::<String>()
-                        ),
-                    );
+                    let called = self.board.called(name);
+                    let why: String = m.chars().take(200).collect();
+                    let text = if unreachable {
+                        format!("{called} can't reach its model server ({why}). Don't wait for it.")
+                    } else {
+                        // The server is there and said no: that the conversation is too long for it, say.
+                        format!("{called} was stopped by an error: {why}. Don't wait for it.")
+                    };
+                    self.note(name, "error", &text);
                 }
             }
             "turn_end" => self.turn_ended(name, &event),
@@ -695,7 +786,10 @@ impl Swarm {
             self.board.post(
                 name,
                 &who,
-                &format!("{text}\n\n(posted for {name}, which ended its turn without posting)"),
+                &format!(
+                    "{text}\n\n(posted for {}, which ended its turn without posting)",
+                    self.board.called(name)
+                ),
                 "message",
             );
         }
@@ -780,12 +874,28 @@ impl Swarm {
             return;
         }
         let msgs = std::mem::take(&mut l.queue);
+        // A task given to it is under way from here.
+        for id in msgs.iter().filter_map(|m| m.task) {
+            if self
+                .board
+                .task(id)
+                .is_some_and(|t| t.owner == name && t.status == "todo")
+            {
+                self.board.move_task(id, "doing", None);
+            }
+        }
         let mut text = String::from("New on the board for you:\n\n");
+        for line in std::mem::take(&mut l.news) {
+            text.push_str(&format!("({line})\n\n"));
+        }
+        let person = self.board.called("person");
         for m in &msgs {
             let who = if m.kind == "system" {
                 "the board (a note on the team's health)".to_string()
+            } else if m.from == "person" && person != "person" {
+                format!("{person}, the person you work for")
             } else {
-                m.from.clone()
+                self.board.called(&m.from)
             };
             text.push_str(&format!(
                 "[#{}] from {who}{}:\n{}\n\n",
@@ -795,7 +905,8 @@ impl Swarm {
             ));
         }
         text.push_str(&format!(
-            "(You are {name}. Answer on the board with board_post.)"
+            "(You are {}. Answer on the board: board_task for a task, board_post for anything else.)",
+            self.board.called(name)
         ));
         l.woken_by = msgs
             .iter()
@@ -830,7 +941,8 @@ impl Swarm {
                 a.status = "stalled".into();
                 a.detail = format!("nothing from it for {minutes} min mid-turn");
             });
-            self.note(&name, "stalled", &format!("{name} has stalled: nothing from it for {minutes} minutes in the middle of a turn. Don't wait for it; its part may need doing another way."));
+            let called = self.board.called(&name);
+            self.note(&name, "stalled", &format!("{called} has stalled: nothing from it for {minutes} minutes in the middle of a turn. Don't wait for it; its part may need doing another way."));
         }
     }
 
@@ -853,8 +965,42 @@ impl Swarm {
     }
 
     /// The person's message to an agent (or to all).
-    pub fn post(&self, to: &str, text: &str) -> Message {
-        self.board.post("person", to, text, "message")
+    pub fn post(&self, to: &str, text: &str) -> Result<Message, String> {
+        let to = self
+            .board
+            .who(to)
+            .filter(|w| w != "person")
+            .ok_or_else(|| format!("No agent called {to}."))?;
+        Ok(self.board.post("person", &to, text, "message"))
+    }
+
+    /// Call an agent, or the person (`id` "person"), something else from now on. The team hears of it with whatever it
+    /// is told next, and the old name still finds them.
+    pub fn rename(&self, id: &str, called: &str) -> Result<(), String> {
+        let old = self.board.rename(id, called)?;
+        let new = self.board.called(id);
+        if old == new {
+            return Ok(());
+        }
+        for (name, l) in self.live.lock().unwrap().iter_mut() {
+            l.news.push(if name == id {
+                format!("You are called {new} from now on, not {old}.")
+            } else if id == "person" {
+                format!("The person you work for is called {new} from now on.")
+            } else {
+                format!("{old} is called {new} from now on.")
+            });
+        }
+        if id != "person" {
+            // For the person's eyes: it goes to no agent.
+            self.board.post(
+                "board",
+                "person",
+                &format!("{old} is now called {new}."),
+                "note",
+            );
+        }
+        Ok(())
     }
 
     /// Stop every agent and the board.
@@ -900,4 +1046,27 @@ pub fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
     o.mode(0o600);
     let mut f = o.open(path).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agents_id_is_fit_for_a_file() {
+        let mut taken = BTreeSet::new();
+        for (name, id) in [
+            ("lead", "lead"),
+            ("worker-1k", "worker-1k"),
+            ("Big Red", "big-red"),
+            ("Åsa", "sa"),
+            ("雪", "agent"),
+            ("花", "agent-2"),
+            ("big red", "big-red-2"),
+            ("../x", "x"),
+        ] {
+            assert_eq!(id_for(name, &taken), id, "{name}");
+            taken.insert(id.into());
+        }
+    }
 }

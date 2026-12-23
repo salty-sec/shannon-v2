@@ -1,8 +1,7 @@
 // One conversation on a phone: what was said, the steps folded away, each changed file as a card, and what waits
 // for the person as a card with its answers.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { about, type Answers } from '../components/Transcript'
-import { Markdown } from '../components/Markdown'
+import { Markdown, about, type Answers } from '../components/Transcript'
 import type { Conversation, Item } from '../state'
 import { changesFile, count, isWrite, lines, type Line } from './diff'
 import { Icon, Mark, base, duration, plural } from './parts'

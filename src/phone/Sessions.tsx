@@ -1,7 +1,7 @@
 // The list of conversations at home, the ones that need an answer first, and starting a new one.
 import { useEffect, useState } from 'react'
 import type { Profile, Summary } from '../api'
-import { kTokens } from '../state'
+import { kTokens } from '../format'
 import { home } from './link'
 import { Empty, Icon, Top, ago, base, go } from './parts'
 import type { Known } from './useHome'

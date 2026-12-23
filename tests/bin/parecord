@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""A stand-in microphone for the self-test: sound that comes and goes like talking, as 16-bit samples at 16 kHz, no
+faster than a real one."""
+import math
+import struct
+import sys
+import time
+
+rate, piece, start = 16000, 800, time.time()
+for n in range(10**9):
+    at = [n * piece + i for i in range(piece)]
+    wave = [0.25 * abs(math.sin(t / rate * 2.6)) * math.sin(t / rate * 2 * math.pi * 180) for t in at]
+    try:
+        sys.stdout.buffer.write(struct.pack(f"<{piece}h", *(int(w * 32767) for w in wave)))
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        break
+    time.sleep(max(0, start + (n + 1) * piece / rate - time.time()))

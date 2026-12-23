@@ -5,7 +5,7 @@ use crate::swarm::write_private;
 use serde_json::Value;
 use std::path::PathBuf;
 
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".config")))

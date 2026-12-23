@@ -2990,8 +2990,11 @@ name = "shannon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cairo-rs",
  "dirs",
  "futures-util",
+ "gdkwayland-sys",
+ "gtk",
  "if-addrs",
  "reqwest",
  "serde",
@@ -3004,6 +3007,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

@@ -10,18 +10,30 @@ pub mod board;
 mod desktop;
 mod device;
 #[cfg(desktop)]
+pub mod files;
+#[cfg(desktop)]
+pub mod glass;
+#[cfg(desktop)]
+pub mod history;
+#[cfg(desktop)]
 pub mod hub;
 #[cfg(desktop)]
 pub mod link;
+#[cfg(desktop)]
+pub mod machines;
 #[cfg(desktop)]
 mod mcp;
 #[cfg(desktop)]
 pub mod outbox;
 mod phone;
 #[cfg(desktop)]
+pub mod preview;
+#[cfg(desktop)]
 pub mod store;
 #[cfg(desktop)]
 pub mod swarm;
+#[cfg(desktop)]
+pub mod voice;
 
 #[cfg(desktop)]
 pub use desktop::run;

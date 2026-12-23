@@ -1,326 +1,345 @@
-// A swarm: several agents, each on a computer of its own, working together through a message board. Setting one up,
-// and watching it work: each agent's status, how full its context is and what it is doing; the board's messages
-// (with the board's own notes when an agent goes down or stalls, and questions an agent puts to you); the files
-// they hand each other; and any agent's whole conversation, opened from its card.
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type Activity, type AgentSpec, type BoardAgent, type SwarmConfig } from '../api'
-import type { Conversation } from '../state'
-import { Bar } from './Gauge'
-import { ProfilePicker } from './NewSession'
-import { Transcript } from './Transcript'
-import type { SwarmView } from '../swarm'
+// A swarm at work. Across the top, the team: who each one is, how full its context is, and what it's doing right now.
+// Under them, the wire: a light runs along it from whoever sends a message to whoever gets it. Then the shared task
+// list, the message board (which the person can join), and the files the agents hand each other. An agent's card opens
+// its own conversation, tasks and context beside all that.
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { api, type Activity, type BoardAgent, type BoardMessage, type BoardTask, type SwarmConfig } from '../api'
+import { useFollow } from '../follow'
+import { PREVIEWABLE, ago, clock, plural } from '../format'
+import { highlight } from '../markdown'
+import { settings } from '../settings'
+import { doing, fresh, todosOf, type Conversation } from '../state'
+import { faceOf, inOrder, nameable, naming, unwell, whoClass, type Naming, type SwarmView } from '../team'
+import { saying, ui } from '../ui'
+import { Composer } from './Composer'
+import { Buddy } from './Crew'
+import { Ring, ofMax, percent } from './Gauge'
+import { IconChat, IconFile, IconList, IconPen, IconStop, IconX } from './icons'
+import { Confirm, PickButton, PopupMenu } from './Menu'
+import { ContextTab, Preview, Splitter } from './Panel'
+import { NotRunning } from './Servers'
+import { SwarmSetup } from './SwarmSetup'
+import { Mark, Progress, TaskList } from './Tasks'
+import { Markdown, Transcript } from './Transcript'
 
-const starter = (): SwarmConfig => ({
-  stall_minutes: 5,
-  agents: [
-    { name: 'lead', role: 'coordinator', host: '', machine: '', profile: '', workdir: '~/swarm/lead', model: '' },
-    { name: 'helper', role: 'worker', host: '', machine: '', profile: '', workdir: '~/swarm/helper', model: '' },
-  ],
-})
+export type { SwarmView } from '../team'
 
-function Setup({ onStart }: { onStart: (c: SwarmConfig) => Promise<void> }) {
-  const [config, setConfig] = useState<SwarmConfig | null>(null)
-  const [error, setError] = useState('')
-  const [starting, setStarting] = useState(false)
-  useEffect(() => {
-    api.loadConfig<SwarmConfig>('swarm').then((c) => setConfig(c && c.agents?.length ? c : starter()))
-  }, [])
-  if (!config) return null
-  const set = (i: number, change: Partial<AgentSpec>) => setConfig({ ...config, agents: config.agents.map((a, j) => (j === i ? { ...a, ...change } : a)) })
-  const start = async () => {
-    setError('')
-    setStarting(true)
-    try {
-      await api.saveConfig('swarm', config)
-      await onStart(config)
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setStarting(false)
-    }
-  }
-  return (
-    <div className="setup">
-      <h2 style={{ margin: '4px 0 6px', fontSize: 22 }}>Set up a swarm</h2>
-      <p className="hint" style={{ maxWidth: '72ch' }}>
-        Each agent is a Betty session on a computer of its own, with its own model. They work through a shared message board: the coordinator takes your task, splits it,
-        and hands pieces to the workers; they pass work back as board files. For another computer, give an SSH destination; Betty and its profile must be installed there, and
-        the board reaches it through the SSH connection. Agents run with approvals answered yes, inside Betty's sandbox.
-      </p>
-      <table>
-        <thead>
-          <tr>
-            <th style={{ width: '12%' }}>Name</th>
-            <th style={{ width: '12%' }}>Role</th>
-            <th style={{ width: '17%' }}>Computer (SSH)</th>
-            <th style={{ width: '12%' }}>Shown as</th>
-            <th style={{ width: '22%' }}>Model profile</th>
-            <th style={{ width: '20%' }}>Work folder</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {config.agents.map((a, i) => (
-            <tr key={i}>
-              <td>
-                <input className="input" value={a.name} onChange={(e) => set(i, { name: e.target.value.replace(/[^A-Za-z0-9_-]/g, '') })} />
-              </td>
-              <td>
-                <select className="select" value={a.role} onChange={(e) => set(i, { role: e.target.value as AgentSpec['role'] })}>
-                  <option value="coordinator">coordinator</option>
-                  <option value="worker">worker</option>
-                </select>
-              </td>
-              <td>
-                <input className="input" placeholder="this computer" value={a.host} onChange={(e) => set(i, { host: e.target.value })} />
-              </td>
-              <td>
-                <input className="input" placeholder={a.host || 'this computer'} value={a.machine} onChange={(e) => set(i, { machine: e.target.value })} />
-              </td>
-              <td>
-                <ProfilePicker host={a.host} value={a.profile} onChange={(p, info) => set(i, { profile: p, model: info?.display ?? a.model })} />
-              </td>
-              <td>
-                <input className="input" value={a.workdir} onChange={(e) => set(i, { workdir: e.target.value })} />
-              </td>
-              <td>
-                <button className="btn ghost small" title="Remove" onClick={() => setConfig({ ...config, agents: config.agents.filter((_, j) => j !== i) })}>
-                  ✕
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8 }}>
-        <button
-          className="btn"
-          onClick={() =>
-            setConfig({ ...config, agents: [...config.agents, { name: `helper${config.agents.length}`, role: 'worker', host: '', machine: '', profile: '', workdir: `~/swarm/helper${config.agents.length}`, model: '' }] })
-          }
-        >
-          Add an agent
-        </button>
-        <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          Call an agent stalled after
-          <input className="input" type="number" min={1} step={1} style={{ width: 64 }} value={config.stall_minutes} onChange={(e) => setConfig({ ...config, stall_minutes: Number(e.target.value) || 5 })} />
-          minutes without a sign of work
-        </label>
-        <span style={{ flex: 1 }} />
-        <button className="btn primary" disabled={starting || !config.agents.length} onClick={start}>
-          {starting ? 'Starting…' : 'Start the swarm'}
-        </button>
-      </div>
-      {error && <p className="err">{error}</p>}
-    </div>
-  )
-}
+const STATUS: Record<string, string> = { starting: 'starting', idle: 'free', working: 'working', stalled: 'stalled', down: 'down', error: 'in trouble', stopped: 'stopped' }
 
-function ago(ts: number) {
-  if (!ts) return ''
-  const s = Date.now() / 1000 - ts
-  return s < 60 ? `${Math.max(0, Math.round(s))} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`
-}
-
-function AgentCard({ a, feed, selected, onOpen }: { a: BoardAgent; feed: Activity[]; selected: boolean; onOpen: () => void }) {
+const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who, onOpen, onRename, onMenu }: { a: BoardAgent; at: number; c?: Conversation; feed: Activity[]; task?: BoardTask; selected: boolean; who: Naming; onOpen: () => void; onRename: () => void; onMenu: (x: number, y: number) => void }) {
   const [, tick] = useState(0)
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 5000)
     return () => clearInterval(t)
   }, [])
+  const working = a.status === 'working'
+  const last = [...feed].reverse().find((f) => f.what !== 'step')
+  const now = unwell(a) ? a.detail : a.question ? `Asks ${who(a.question.to)}: ${a.question.text}` : working ? (c?.busy ? doing(c) : a.detail || 'Working…') : a.status === 'starting' ? 'Starting its Betty…' : task ? 'Waiting to hear from the others' : 'Free for the next task'
   return (
-    <div className={`card agent ${a.status}${selected ? ' selected' : ''}`} onClick={onOpen}>
-      <div className="top">
-        <span className={'dot ' + a.status} />
-        <span className="nm">{a.name}</span>
-        <span className="role">{a.role}</span>
-        <span style={{ flex: 1 }} />
-        <span className="chip">{a.status}</span>
-      </div>
-      <div className="meta">
-        {a.model} · on {a.machine}
-      </div>
-      <Bar used={a.context_used} max={a.context_max} />
-      <div className="detail" title={a.detail}>
-        {a.question ? `asks ${a.question.to}: ${a.question.text}` : a.detail || ' '}
-        {a.last_heard ? <span className="faint"> · heard {ago(a.last_heard)}</span> : null}
-      </div>
-      <div className="feed">
-        {feed.slice(-4).map((f, i) => (
-          <div key={i} className={f.what === 'tool' ? 'tool' : f.what === 'error' ? 'error' : ''}>
-            {f.what === 'reply' ? '“' + f.text.replace(/\s+/g, ' ') + '”' : f.text}
-          </div>
-        ))}
-      </div>
+    <div className={`agent-seat who-${at % 6}`} onContextMenu={(e) => (e.preventDefault(), onMenu(e.clientX, e.clientY))}>
+    <button className={`agent ${a.status}${selected ? ' selected' : ''}${a.question ? ' asks' : ''}`} onClick={onOpen} title={`Open ${a.called}'s own conversation, tasks and context`}>
+      <span className="agent-top">
+        <span className="face"><Buddy who={faceOf(at)} mood={a.question || a.status === 'stalled' ? 'waiting' : working ? 'busy' : 'idle'} scale={2} /></span>
+        <span className="agent-name"><b>{a.called}</b><small>{a.role === 'coordinator' ? 'coordinator, ' : ''}{a.machine || 'this computer'}</small></span>
+        <span className={`state ${a.status}`}><i className={`dot ${a.status}`} />{STATUS[a.status] ?? a.status}</span>
+      </span>
+      <span className="agent-mid">
+        <Ring used={a.context_used} max={a.context_max} size={64} width={6}><b>{percent(a.context_used, a.context_max) || '–'}</b></Ring>
+        <span className="agent-facts">
+          <span className="model">{a.model}</span>
+          <span>{ofMax(a.context_used, a.context_max)} context</span>
+          <span>{c?.readTps ? `${Math.round(c.readTps).toLocaleString()} read · ` : ''}{c?.writeTps ? `${Math.round(c.writeTps)} write tok/s` : a.last_heard ? `heard ${ago(a.last_heard * 1000)}` : ''}</span>
+        </span>
+      </span>
+      <span className="agent-now">{task && !unwell(a) ? <span className="agent-task"><Mark status={task.status} /> <span>{task.title}</span></span> : null}<span className="line">{now}</span>{working && last && !a.question ? <span className="line faint">{last.what === 'reply' ? `“${last.text.replace(/\s+/g, ' ')}”` : last.text}</span> : null}</span>
+    </button>
+    <button className="icon-btn tiny agent-pen" title={`Give ${a.called} another name`} aria-label={`Rename ${a.called}`} onClick={onRename}><IconPen size={12} /></button>
     </div>
+  )
+})
+
+/** The wire under the cards: a light runs from whoever sent the newest message to whoever it's for. */
+function Wire({ names, messages }: { names: string[]; messages: BoardMessage[] }) {
+  const seen = useRef(messages[messages.length - 1]?.id ?? 0)
+  const [lights, setLights] = useState<{ key: string; from: number; to: number; who: string }[]>([])
+  const place = (name: string) => (name === 'person' ? 0 : ((names.indexOf(name) + 0.5) / names.length) * 100)
+  useEffect(() => {
+    const come = messages.filter((m) => m.id > seen.current && m.from !== 'board').slice(-6)
+    seen.current = Math.max(seen.current, messages[messages.length - 1]?.id ?? 0)
+    if (!come.length) return
+    const more = come.flatMap((m) =>
+      (m.to === 'all' ? names.filter((n) => n !== m.from) : [m.to]).map((to) => ({ key: `${m.id}-${to}`, from: place(m.from), to: place(to), who: whoClass(names, m.from) })),
+    )
+    setLights((l) => [...l, ...more])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages])
+  return (
+    <div className="wire" aria-hidden="true">
+      <i className="tap you" style={{ left: 0 }} title="You" />
+      {names.map((n, i) => <i key={n} className={`tap who-${i % 6}`} style={{ left: `${place(n)}%` }} />)}
+      {lights.map((l) => (
+        <i key={l.key} className={`light ${l.who}`} style={{ '--from': `${l.from}%`, '--to': `${l.to}%` } as React.CSSProperties} onAnimationEnd={() => setLights((all) => all.filter((x) => x.key !== l.key))} />
+      ))}
+    </div>
+  )
+}
+
+const Message = memo(function Message({ m, names, who, answer }: { m: BoardMessage; names: string[]; who: Naming; answer?: { options: string[]; onPick: (t: string) => void } }) {
+  const [open, setOpen] = useState(false)
+  // The board posts an agent's last words for it when it forgot to (src-tauri/src/swarm.rs).
+  const text = m.text.replace(/\n*\(posted for [^\n]+, which ended its turn without posting\)\s*$/, '')
+  // What's said to the person is what they're waiting for: that is never cut short.
+  const long = m.to !== 'person' && (text.length > 900 || text.split('\n').length > 16)
+  const time = new Date(m.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (m.kind === 'system' || m.kind === 'note') return <div className={`bm system ${m.kind}`}><IconList size={12} /> <span>{m.text}</span><time>{time}</time></div>
+  if (m.kind === 'task') {
+    const [first, ...rest] = m.text.split('\n')
+    return (
+      <div className={`bm task ${whoClass(names, m.from)}`}>
+        <Mark status="pending" /> <span><b>{who(m.from)}</b> to <b>{who(m.to)}</b>: {first}{rest.length > 0 && <details><summary>Details</summary><Markdown text={rest.join('\n').trim()} /></details>}</span><time>{time}</time>
+      </div>
+    )
+  }
+  return (
+    <div className={`bm ${m.kind} ${whoClass(names, m.from)}`}>
+      <div className="bm-who"><b>{who(m.from)}</b> <span>to {who(m.to)}{m.kind === 'question' ? ', a question' : m.kind === 'answer' ? ', an answer' : text !== m.text ? ', as its turn ended' : ''}</span><time>{time}</time></div>
+      <div className={`bm-text${long && !open ? ' cut' : ''}`}><Markdown text={text} /></div>
+      {long && <button className="link" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show all of it'}</button>}
+      {answer && answer.options.length > 0 && <div className="ask-row">{answer.options.map((o) => <button key={o} className="btn" onClick={() => answer.onPick(o)}>{o}</button>)}</div>}
+    </div>
+  )
+})
+
+const COLUMNS: [string, BoardTask['status'][]][] = [['Under way', ['doing', 'blocked']], ['To do', ['todo']], ['Done', ['done']]]
+
+function Tasks({ tasks, names, who }: { tasks: BoardTask[]; names: string[]; who: Naming }) {
+  // The clocks on what's under way.
+  const [, tick] = useState(0)
+  const going = tasks.some((t) => t.status === 'doing')
+  useEffect(() => {
+    if (!going) return
+    const t = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [going])
+  const done = tasks.filter((t) => t.status === 'done').length
+  return (
+    <section className="board-pane tasks-pane" aria-label="The team's tasks">
+      <header><IconList size={14} /> <b>Tasks</b>{tasks.length > 0 && <><Progress done={done} all={tasks.length} /><em>{done}/{tasks.length}</em></>}</header>
+      <div className="pane-scroll">
+        {!tasks.length && <p className="none"><b>No tasks yet</b>When the coordinator splits up the work, each piece shows here with who has it.</p>}
+        {COLUMNS.map(([name, kinds]) => {
+          const list = tasks.filter((t) => kinds.includes(t.status)).sort((a, b) => (name === 'Done' ? b.updated - a.updated : a.id - b.id))
+          return list.length > 0 && (
+            <div key={name}>
+              <div className="label">{name}</div>
+              {list.map((t) => (
+                <details key={t.id} className={`board-task ${t.status} ${whoClass(names, t.owner)}`}>
+                  <summary><Mark status={t.status} /> <span>{t.title}<small><b>{who(t.owner)}</b>{t.status === 'doing' ? ` for ${clock(Date.now() - t.updated * 1000)}` : t.status === 'blocked' ? ', blocked' : t.status === 'done' ? `, in ${clock((t.updated - t.ts) * 1000)}` : ', waiting'}</small></span></summary>
+                  <div className="task-more">
+                    {t.note && <p><b>{t.status === 'blocked' ? 'What’s in the way: ' : 'Its note: '}</b>{t.note}</p>}
+                    {t.detail && <Markdown text={t.detail} />}
+                    <small>#{t.id}, given by {who(t.by)} {ago(t.ts * 1000)}</small>
+                  </div>
+                </details>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }
 
 function FileViewer({ name, onClose }: { name: string; onClose: () => void }) {
+  const page = PREVIEWABLE.test(name)
   const [text, setText] = useState<string | null>(null)
+  const [base, setBase] = useState('')
+  const [view, setView] = useState<'page' | 'text'>(page ? 'page' : 'text')
   useEffect(() => {
     api.swarmFile(name).then(setText, (e) => setText(String(e)))
-  }, [name])
+    if (page) void saying(api.previewAddress('board').then(setBase))
+  }, [name, page])
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  }, [onClose])
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="dialog" style={{ width: 'min(900px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          <h3 className="mono" style={{ flex: 1 }}>
-            {name}
-          </h3>
-          <button className="btn ghost small" onClick={onClose}>
-            Close
-          </button>
-        </div>
-        <pre className="mono" style={{ margin: 0, fontSize: 12.5, maxHeight: '70vh', overflow: 'auto', background: 'var(--code-bg)', padding: 12, borderRadius: 8 }}>
-          {text ?? 'Loading…'}
-        </pre>
+    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal viewer" role="dialog" aria-modal="true" aria-label={name}>
+        <header>
+          <code>{name}</code>
+          {page && <div className="segmented">{(['page', 'text'] as const).map((v) => <button key={v} aria-checked={view === v} role="radio" onClick={() => setView(v)}>{v === 'page' ? 'Page' : 'Source'}</button>)}</div>}
+          <span className="grow" />
+          <button className="btn" onClick={() => void navigator.clipboard.writeText(text ?? '')}>Copy</button>
+          <button className="icon-btn" aria-label="Close" onClick={onClose}><IconX size={14} /></button>
+        </header>
+        {view === 'page' ? base && <iframe src={base + encodeURIComponent(name)} title={name} sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock" /> : <pre className="out tall" dangerouslySetInnerHTML={{ __html: highlight(text ?? 'Loading…', name) }} />}
       </div>
     </div>
   )
 }
 
-export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs: Record<string, Conversation>; onStart: (c: SwarmConfig) => Promise<void>; onStop: () => void }) {
+/** An agent's name, with a pencil to change it. Its friends hear of the new one, and still answer to the old. */
+function AgentName({ a, editing, onEdit }: { a: BoardAgent; editing: boolean; onEdit: (on: boolean) => void }) {
+  const [text, setText] = useState(a.called)
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!editing) return
+    setText(a.called)
+    box.current?.focus()
+    requestAnimationFrame(() => box.current?.select())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing])
+  if (!editing) return <b>{a.called} <button className="icon-btn tiny" title="Give it another name" aria-label={`Rename ${a.called}`} onClick={() => onEdit(true)}><IconPen size={12} /></button></b>
+  const done = () => {
+    onEdit(false)
+    if (text.trim() && text.trim() !== a.called) void saying(api.swarmRename(a.name, text.trim()))
+  }
+  return (
+    <input ref={box} className="rename" value={text} aria-label="Its name" spellCheck={false} onChange={(e) => setText(nameable(e.target.value))} onBlur={done}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Enter') done()
+        if (e.key === 'Escape') onEdit(false)
+      }} />
+  )
+}
+
+/** One agent, looked at closely, in a panel beside the board. */
+function AgentPanel({ a, at, c, tasks, naming, onNaming, onClose }: { a: BoardAgent; at: number; c: Conversation; tasks: BoardTask[]; naming: boolean; onNaming: (on: boolean) => void; onClose: () => void }) {
+  const [tab, setTab] = useState<'talk' | 'tasks' | 'context' | 'preview'>('talk')
+  const width = ui.panelWidth.use()
+  const todos = useMemo(() => todosOf(c.items), [c.items])
+  const mine = tasks.filter((t) => t.owner === a.name)
+  return (
+    <>
+      <Splitter />
+      <aside className={`panel pane agent-panel who-${at % 6}`} style={{ width }} aria-label={a.called}>
+        <header className="agent-head">
+          <span className="face"><Buddy who={faceOf(at)} mood={a.status === 'working' ? 'busy' : 'idle'} scale={2} /></span>
+          <span className="agent-name"><AgentName a={a} editing={naming} onEdit={onNaming} /><small>{a.model}, {a.machine || 'this computer'}</small></span>
+          {c.busy && <button className="icon-btn" aria-label="Stop its turn" title="Stop its turn" onClick={() => void saying(api.send(a.session, { type: 'cancel' }))}><IconStop size={14} /></button>}
+          <button className="icon-btn" aria-label="Close" onClick={onClose}><IconX size={14} /></button>
+        </header>
+        <nav className="tabs" role="tablist">
+          {([['talk', 'Conversation', ''], ['tasks', 'Tasks', mine.length ? `${mine.filter((t) => t.status === 'done').length}/${mine.length}` : ''], ['context', 'Context', percent(a.context_used, a.context_max)], ['preview', 'Preview', '']] as const).map(([id, name, n]) => (
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}><span>{name}</span>{n && <em>{n}</em>}</button>
+          ))}
+        </nav>
+        {unwell(a) && <div className="notice error in-panel">{a.detail || STATUS[a.status]}</div>}
+        <NotRunning host={a.host} profile={a.profile} />
+        {tab === 'talk' && <Transcript c={c} answers={{}} empty={<div className="ready">Nothing from {a.called} yet.</div>} />}
+        {tab === 'tasks' && (
+          <div className="tab">
+            <section>
+              <div className="label">From the team</div>
+              {mine.length ? <ol className="tasks">{mine.map((t) => <li key={t.id} className={t.status}><Mark status={t.status} /> <span>{t.title}{t.note && <small>{t.note}</small>}</span></li>)}</ol> : <p className="none">Nobody has given {a.called} a task yet.</p>}
+            </section>
+            <section>
+              <div className="label">Its own list</div>
+              {todos.length ? <TaskList todos={todos} /> : <p className="none">It keeps one when its part has several steps.</p>}
+            </section>
+          </div>
+        )}
+        {tab === 'context' && <ContextTab c={c} max={a.context_max} live={false} />}
+        {tab === 'preview' && <Preview session={a.session} live items={c.items} cwd={c.info?.cwd} />}
+      </aside>
+    </>
+  )
+}
+
+export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs: Record<string, Conversation>; onStart: (c: SwarmConfig, task: string) => Promise<void>; onStop: () => void }) {
   const [open, setOpen] = useState<string | null>(null)
   const [file, setFile] = useState<string | null>(null)
   const [to, setTo] = useState('')
-  const [text, setText] = useState('')
-  const box = useRef<HTMLDivElement>(null)
-  const agents = useMemo(() => Object.values(view.agents).sort((a, b) => (a.role === 'coordinator' ? -1 : b.role === 'coordinator' ? 1 : a.name.localeCompare(b.name))), [view.agents])
-  const coordinator = agents.find((a) => a.role === 'coordinator')?.name ?? ''
-  const target = to || coordinator
-  useEffect(() => {
-    const b = box.current
-    if (b) b.scrollTop = b.scrollHeight
-  }, [view.messages.length])
-  if (!view.running) {
-    return (
-      <div className="main">
-        <div className="bar">
-          <span className="title">Swarm</span>
-        </div>
-        <Setup onStart={onStart} />
-      </div>
-    )
-  }
-  const counts = agents.reduce<Record<string, number>>((m, a) => ((m[a.status] = (m[a.status] ?? 0) + 1), m), {})
+  const [stopping, setStopping] = useState(false)
+  const [only, setOnly] = useState(false)
+  /** The agent whose name is being changed, and the menu of the one that was right-clicked. */
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null)
+  const { look: { motion }, you } = settings.use()
+  const { box, on } = useFollow()
+  const agents = useMemo(() => inOrder(Object.values(view.agents)), [view.agents])
+  const names = useMemo(() => agents.map((a) => a.name), [agents.map((a) => a.name).join('\n')]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Changes only when somebody's name does, so the messages aren't all drawn again with every step.
+  const who = useMemo(() => naming(view.agents, you), [agents.map((a) => a.called).join('\n'), you]) // eslint-disable-line react-hooks/exhaustive-deps
+  const tasks = useMemo(() => Object.values(view.tasks), [view.tasks])
+  const files = useMemo(() => Object.values(view.files).sort((a, b) => b.ts - a.ts), [view.files])
+  const messages = only ? view.messages.filter((m) => m.from === 'person' || m.to === 'person' || m.kind === 'question') : view.messages
+  if (!view.running) return <SwarmSetup onStart={onStart} />
+  const coordinator = agents.find((a) => a.role === 'coordinator')?.name ?? names[0] ?? ''
   const asks = agents.filter((a) => a.question?.to === 'person')
-  const post = async () => {
-    if (!text.trim()) return
-    await api.swarmPost(target, text.trim())
-    setText('')
-  }
-  const openAgent = open ? view.agents[open] : null
+  // Whoever is waiting for the person's answer is who they're most likely writing to.
+  const target = to || asks[0]?.name || coordinator
+  const chosen = open ? view.agents[open] : undefined
+  const began = view.messages[0]?.ts
+  const trouble = agents.filter(unwell)
+  const rename = (name: string) => (setOpen(name), setRenaming(name))
   return (
-    <div className="main">
-      <div className="bar">
-        <span className="title">Swarm</span>
-        {Object.entries(counts).map(([s, n]) => (
-          <span key={s} className="chip">
-            <span className={'dot ' + s} /> {n} {s}
-          </span>
-        ))}
-        <span className="spacer" />
-        <button className="btn danger small" onClick={onStop}>
-          Stop the swarm
-        </button>
-      </div>
-      <div className="swarm">
-        <div className="agents">
-          {agents.map((a) => (
-            <AgentCard key={a.name} a={a} feed={view.activity[a.name] ?? []} selected={open === a.name} onOpen={() => setOpen(open === a.name ? null : a.name)} />
+    <>
+      <main className="main pane swarm">
+        <header className="bar">
+          <h2>Swarm</h2>
+          <span className="place">{plural(agents.length, 'agent')} · {plural(view.messages.length, 'message')}{began ? ` · started ${ago(began * 1000)}` : ''}</span>
+          <span className="grow" />
+          {trouble.length > 0 && <span className="alert">{trouble.map((a) => `${a.called} is ${STATUS[a.status]}`).join(', ')}. The team knows.</span>}
+          <button className="btn no" onClick={() => setStopping(true)}><IconStop size={12} /> Stop the swarm</button>
+        </header>
+        <div className="team" style={{ '--n': agents.length } as React.CSSProperties}>
+          {agents.map((a, i) => (
+            <AgentCard key={a.name} a={a} at={i} c={convs[a.session]} feed={view.activity[a.name] ?? []} task={tasks.find((t) => t.owner === a.name && t.status === 'doing')} selected={open === a.name} who={who}
+              onOpen={() => (setRenaming(null), setOpen(open === a.name ? null : a.name))} onRename={() => rename(a.name)} onMenu={(x, y) => setMenu({ x, y, name: a.name })} />
           ))}
         </div>
-        <div className="board">
-          <div className="card panel">
-            <h4>
-              Board <span className="faint" style={{ textTransform: 'none', letterSpacing: 0 }}>· {view.messages.length} messages</span>
-            </h4>
-            <div className="messages" ref={box}>
-              {view.messages.length === 0 && <div className="hint">Nothing yet. Give {coordinator || 'the coordinator'} a task below.</div>}
-              {view.messages.map((m) => (
-                <div key={m.id} className={`bm ${m.kind}${m.from === 'person' ? ' from-person' : ''}`}>
-                  <div className="who">
-                    <b>{m.from === 'board' ? 'board' : m.from}</b> → <b>{m.to}</b> · {new Date(m.ts * 1000).toLocaleTimeString()}
-                    {m.kind === 'system' ? ' · health note' : m.kind === 'question' ? ' · question' : ''}
-                  </div>
-                  <div className="text">{m.text}</div>
-                </div>
-              ))}
-            </div>
-            {asks.length > 0 && (
-              <div className="hint" style={{ padding: '6px 14px', color: 'var(--signal)' }}>
-                {asks.map((a) => a.name).join(', ')} {asks.length === 1 ? 'is' : 'are'} waiting for your answer: reply to {asks.length === 1 ? 'it' : 'them'} below.
+        {motion && <Wire names={names} messages={view.messages} />}
+        <div className="boards">
+          <div className="boards-side">
+            <Tasks tasks={tasks} names={names} who={who} />
+            <section className="board-pane files-pane" aria-label="Files">
+              <header><IconFile size={14} /> <b>Files</b>{files.length > 0 && <em>{files.length}</em>}</header>
+              <div className="pane-scroll">
+                {!files.length && <p className="none">Files the agents hand each other show here.</p>}
+                {files.map((f) => (
+                  <button key={f.name} className={`board-file ${whoClass(names, f.by)}`} onClick={() => setFile(f.name)}><code>{f.name}</code><small><b>{who(f.by)}</b>, {ago(f.ts * 1000)}</small></button>
+                ))}
               </div>
-            )}
-            <div className="board-compose">
-              <select className="select" value={target} onChange={(e) => setTo(e.target.value)}>
-                {agents.map((a) => (
-                  <option key={a.name} value={a.name}>
-                    to {a.name}
-                  </option>
-                ))}
-                <option value="all">to everyone</option>
-              </select>
-              <textarea
-                className="textarea"
-                placeholder={`A task or a note for ${target} (Enter sends, Shift+Enter for a new line)`}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    post()
-                  }
-                }}
-              />
-              <button className="btn primary" onClick={post} disabled={!text.trim()}>
-                Send
-              </button>
+            </section>
+          </div>
+          <section className="board-pane messages-pane" aria-label="The message board">
+            <header>
+              <IconChat size={14} /> <b>Message board</b>
+              <span className="grow" />
+              <div className="segmented small" role="radiogroup" aria-label="Which messages">
+                <button role="radio" aria-checked={!only} onClick={() => setOnly(false)}>All</button>
+                <button role="radio" aria-checked={only} onClick={() => setOnly(true)}>With you</button>
+              </div>
+            </header>
+            <div className="pane-scroll messages" ref={box} {...on}>
+              {!messages.length && <p className="none"><b>{only ? 'Nothing to or from you yet' : 'Quiet so far'}</b>Give {coordinator ? who(coordinator) : 'the coordinator'} something to do below.</p>}
+              {messages.map((m) => {
+                const asker = m.kind === 'question' && m.to === 'person' ? asks.find((a) => a.name === m.from && m.id === [...view.messages].reverse().find((x) => x.kind === 'question' && x.from === a.name)?.id) : undefined
+                return <Message key={m.id} m={m} names={names} who={who} answer={asker?.question ? { options: asker.question.options, onPick: (t) => void saying(api.swarmPost(asker.name, t)) } : undefined} />
+              })}
             </div>
-          </div>
-          <div className="card panel">
-            <h4>Files</h4>
-            <div className="files">
-              {Object.values(view.files).length === 0 && <div className="hint" style={{ padding: 6 }}>Files the agents hand each other show here.</div>}
-              {Object.values(view.files)
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((f) => (
-                  <div key={f.name} className="file" onClick={() => setFile(f.name)}>
-                    <span className="fn">{f.name}</span>
-                    <span className="fb">
-                      {f.size.toLocaleString()} characters · from {f.by}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </div>
+            <Composer placeholder={asks.some((a) => a.name === target) ? `Answer ${who(target)}` : `Write to ${who(target)}`} onSend={(text) => void saying(api.swarmPost(target, text))}
+              tools={<PickButton title="Who it's for" value={target} onChange={setTo} options={[...agents.map((a) => [a.name, `To ${a.called}`, a.question?.to === 'person' ? 'waiting for your answer' : STATUS[a.status]] as [string, string, string]), ['all', 'To everyone', 'each agent gets it']]} />} />
+          </section>
         </div>
-      </div>
-      {openAgent && (
-        <div className="drawer">
-          <div className="bar" style={{ background: 'transparent', backdropFilter: 'none' }}>
-            <span className={'dot ' + openAgent.status} />
-            <span className="title">{openAgent.name}</span>
-            <span className="chip">{openAgent.model}</span>
-            <span className="chip">on {openAgent.machine}</span>
-            <span className="spacer" />
-            {convs[openAgent.session]?.busy && (
-              <button className="btn small" onClick={() => api.send(openAgent.session, { type: 'cancel' })}>
-                Stop its turn
-              </button>
-            )}
-            <button className="btn ghost small" onClick={() => setOpen(null)}>
-              Close
-            </button>
-          </div>
-          <div style={{ padding: '0 18px' }}>
-            <Bar used={openAgent.context_used} max={openAgent.context_max} />
-          </div>
-          <Transcript c={convs[openAgent.session] ?? { items: [], info: null, busy: false, since: 0, used: 0, mode: 'default', effort: '', steps: 0 }} answers={{}} empty={<div className="hint">Nothing from {openAgent.name} yet.</div>} />
-        </div>
+      </main>
+      {menu && view.agents[menu.name] && (
+        <PopupMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}
+          entries={[
+            { label: 'Look at its conversation', onSelect: () => setOpen(menu.name) },
+            { label: 'Rename…', hint: 'The others hear of it', onSelect: () => rename(menu.name) },
+            { label: 'Write to it', onSelect: () => (setTo(menu.name), document.querySelector<HTMLTextAreaElement>('.messages-pane textarea')?.focus()) },
+            'separator',
+            { label: 'Stop its turn', disabled: view.agents[menu.name].status !== 'working', onSelect: () => void saying(api.send(view.agents[menu.name].session, { type: 'cancel' })) },
+          ]} />
       )}
+      {chosen && <AgentPanel key={chosen.name} naming={renaming === chosen.name} onNaming={(on) => setRenaming(on ? chosen.name : null)} a={chosen} at={names.indexOf(chosen.name)} c={convs[chosen.session] ?? fresh()} tasks={tasks} onClose={() => setOpen(null)} />}
       {file && <FileViewer name={file} onClose={() => setFile(null)} />}
-    </div>
+      {stopping && <Confirm title="Stop the swarm?" body={<p>Every agent stops where it is. The files they made stay in their folders, but the board, with its messages and tasks, is cleared.</p>} action="Stop the swarm" onCancel={() => setStopping(false)} onConfirm={() => (setStopping(false), setOpen(null), onStop())} />}
+    </>
   )
 }
