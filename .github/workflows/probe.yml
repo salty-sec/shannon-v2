@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        still: ['0']
+        still: ['0', '00']
     runs-on: ubuntu-latest
     env:
       # What a Pixel 9a runs. Its screen below is the Pixel's in points (411 by 923) at two thirds of its pixels, which
@@ -57,7 +57,7 @@ jobs:
       - name: Through its screens
         run: |
           chmod +x built/shannon
-          [ ${{ matrix.still }} = 0 ] || { adb root; sleep 3; adb wait-for-device; adb shell 'setprop debug.hwui.use_partial_updates false; setprop debug.hwui.use_buffer_age false; getprop debug.hwui.use_partial_updates'; }
+          [ ${{ matrix.still }} != 9 ] || { adb root; sleep 3; adb wait-for-device; adb shell 'setprop debug.hwui.use_partial_updates false; setprop debug.hwui.use_buffer_age false; getprop debug.hwui.use_partial_updates'; }
           python3 dev/emulator_tour.py built/shannon built/shannon-phone-emulator.apk pictures
         timeout-minutes: 25
       - name: What the phone's log said

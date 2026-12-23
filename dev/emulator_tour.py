@@ -169,9 +169,22 @@ def back():
     time.sleep(0.8)
 
 
+def allow():
+    """Say yes to the question on the screen. Its buttons wait a moment before they take a tap, so look whether it did."""
+    tap("Allow", kind="Button")
+    for _ in range(4):
+        time.sleep(3)
+        if not any(n[0] == "Allow this?" for n in nodes()):
+            return
+        tap("Allow", kind="Button")
+
+
 def reopen(title):
     """Leave a conversation and open it again."""
     back()
+    if not any(n[0] == "Home" for n in nodes()):
+        time.sleep(2)
+        back()
     tap("Home")
     tap(title)
 
@@ -187,7 +200,7 @@ def main():
     work.mkdir()
     env = {**os.environ, "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "state"), "SHANNON_BETTY": str(HERE / "stand-in-betty.py"),
            # Slow enough that the swarm is still at work when the app is put away.
-           "STAND_IN_PACE": "5"}
+           "STAND_IN_PACE": "7"}
     config = root / "config/shannon-v2"
     config.mkdir(parents=True)
     agents = [("lead", "coordinator", "gemma", "Gemma 4 27B", "workstation"), ("builder", "worker", "qwen", "Qwen 3 32B", "laptop"), ("tester", "worker", "qwen", "Qwen 3 32B", "mini-pc")]
@@ -252,7 +265,7 @@ def tour(code):
     find("Needs you")
     picture("05-sessions")
     tap("Add a rest timer between sets")
-    tap("Allow", kind="Button")
+    allow()
     find("Done", 90, again=lambda: reopen("Add a rest timer between sets"))
     picture("06-done")
     assert any(n[0] == "Add a rest timer between sets" for n in nodes()), "what the person asked should be the title"
