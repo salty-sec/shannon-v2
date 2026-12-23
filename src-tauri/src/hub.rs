@@ -7,6 +7,7 @@
 
 use crate::{
     agent::{Agent, Launch, Output, state_dir},
+    awake,
     board::{self, Emit, now},
     outbox::{self, Outbox, Sender, Sent},
     ssh, store,
@@ -16,7 +17,7 @@ use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
@@ -109,6 +110,8 @@ pub struct Hub {
     phones: broadcast::Sender<Pushed>,
     sessions: tokio::sync::Mutex<HashMap<String, Agent>>,
     swarm: tokio::sync::Mutex<Option<Arc<Swarm>>>,
+    /// How keeping computers awake is going, by SSH destination.
+    awake: Mutex<BTreeMap<String, awake::State>>,
     pub outbox: Arc<Outbox>,
     /// Whether agents are given the tool that sends the person files: while the phone link is on.
     pub sending: AtomicBool,
@@ -264,6 +267,7 @@ impl Hub {
                 phones: broadcast::channel(4096).0,
                 sessions: Default::default(),
                 swarm: Default::default(),
+                awake: Default::default(),
                 outbox,
                 sending: AtomicBool::new(false),
             }
@@ -305,6 +309,72 @@ impl Hub {
             name: name.into(),
             payload: Arc::new(payload),
         });
+    }
+
+    /// Keep the computers that agents work on from going to sleep by themselves, for as long as Shannon runs.
+    pub fn keep_computers_awake(self: &Arc<Self>) {
+        let (news, mut heard) = mpsc::unbounded_channel::<awake::State>();
+        let hub = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            while let Some(state) = heard.recv().await {
+                let Some(h) = hub.upgrade() else { break };
+                h.awake_news(state);
+            }
+        });
+        let hub = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            let mut keeper = awake::Keeper::new(news);
+            loop {
+                tokio::time::sleep(awake::LOOK_EVERY).await;
+                let Some(h) = hub.upgrade() else { break };
+                let needed = h.computers_at_work().await;
+                if needed.is_empty() && !keeper.holds_any() {
+                    continue;
+                }
+                // On unless the person has turned it off in Settings.
+                if store::load("settings").get("awake") == Some(&Value::Bool(false)) {
+                    keeper.none();
+                } else {
+                    keeper.need(needed);
+                }
+            }
+        });
+    }
+
+    fn awake_news(&self, state: awake::State) {
+        let mut g = self.awake.lock().unwrap();
+        let before = g.get(&state.host).cloned().unwrap_or_else(|| awake::State {
+            host: state.host.clone(),
+            ..Default::default()
+        });
+        if before != state {
+            g.insert(state.host.clone(), state.clone());
+            drop(g);
+            (self.window)("awake", json!(state));
+        }
+    }
+
+    pub fn awake(&self) -> Vec<awake::State> {
+        self.awake.lock().unwrap().values().cloned().collect()
+    }
+
+    /// The computers that agents at work need, by SSH destination. This one ("") is always among them: the swarm's board
+    /// and the connections to the others are here.
+    async fn computers_at_work(&self) -> BTreeSet<String> {
+        let mut hosts: BTreeSet<String> = {
+            let g = self.log.lock().unwrap();
+            let busy = g.sessions.values().filter_map(|k| k.summary.as_ref());
+            busy.filter(|s| s.busy && !s.ended)
+                .map(|s| s.host.clone())
+                .collect()
+        };
+        if let Some(s) = self.swarm.lock().await.as_ref() {
+            hosts.extend(s.computers_at_work());
+        }
+        if !hosts.is_empty() {
+            hosts.insert(String::new());
+        }
+        hosts
     }
 
     /// Follow everything from now on.

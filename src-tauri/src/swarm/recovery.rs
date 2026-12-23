@@ -1,4 +1,4 @@
-//! Bringing agents back. An agent stops working for one of three reasons, and each has its own way out:
+//! Bringing agents back. An agent goes down for one of three reasons, and each has its own way out:
 //!
 //! - **Its model server** isn't there: it was never started, it crashed, or somebody stopped it. Betty starts it when
 //!   the agent begins and again when it crashes (the profile's `[server]` table says how), holding the agent's request
@@ -7,6 +7,9 @@
 //! - **Its computer** can't be reached: it sleeps, it was turned off, the network dropped. Shannon keeps trying, and
 //!   carries on the agent's conversation once it is there again.
 //! - **Its Betty** ended. It is started again with the same conversation.
+//!
+//! And its answer may break off with everything still there: the engine behind the server crashed, say, or lost the
+//! graphics card when the computer slept. The next request usually finds it well again, so the agent soon carries on.
 //!
 //! The coordinator isn't bothered with a hiccup that mends itself. It hears of trouble when somebody has to go without
 //! the agent, and hears again when the agent is back. Whatever is tried by itself is tried only so often without a
@@ -28,6 +31,8 @@ const MAX_TRIES: u32 = 3;
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 /// Waits between tries at a computer that can't be reached, in seconds; then every minute, for as long as the swarm runs.
 const WAITS: [u64; 6] = [2, 5, 10, 20, 30, 45];
+/// Waits before an agent whose answer broke off carries on, in seconds: by how often that has happened.
+const BREATHERS: [u64; MAX_TRIES as usize] = [3, 15, 45];
 /// How long a computer may be away before the others are told not to wait.
 const PATIENCE: Duration = Duration::from_secs(90);
 
@@ -57,6 +62,8 @@ pub(super) struct Care {
     pub failed: Option<String>,
     /// Its turn was cut off, so it is told to carry on when it is back.
     pub cut_off: bool,
+    /// Its answer broke off, and it carries on by itself in a moment.
+    pub again: bool,
     /// How often it was brought back without finishing a turn since.
     pub tries: u32,
     /// The others were told not to wait for it.
@@ -72,10 +79,11 @@ pub(super) struct Care {
 impl Care {
     /// Whether messages for it wait until it is back.
     pub fn holds(&self) -> bool {
-        matches!(
-            self.trouble,
-            Some(Trouble::Server | Trouble::Computer | Trouble::Betty)
-        )
+        match self.trouble {
+            Some(Trouble::Server | Trouble::Computer | Trouble::Betty) => true,
+            Some(Trouble::Request) => self.again,
+            None => false,
+        }
     }
 }
 
@@ -206,6 +214,70 @@ impl Swarm {
                     }
                 });
             }
+        });
+    }
+
+    /// Its request failed, though its model server is there. When the answer broke off, the agent carries on after a
+    /// moment; a server that turned the request down would only do so again.
+    pub(super) fn request_failed(self: &Arc<Self>, id: &str, said: &str) {
+        let Some(tries) = self.care(id, |l| {
+            l.care.trouble = Some(Trouble::Request);
+            l.care.again = !turned_down(said) && l.care.tries < MAX_TRIES;
+            l.care.tries += u32::from(l.care.again);
+            l.care.again.then_some(l.care.tries)
+        }) else {
+            return;
+        };
+        let Some(tries) = tries else {
+            let short: String = said.chars().take(200).collect();
+            self.board.update(id, |a| {
+                a.status = "error".into();
+                a.detail = short.chars().take(160).collect();
+                a.why = said.into();
+            });
+            let called = self.board.called(id);
+            self.tell(
+                id,
+                &format!("{called} was stopped by an error: {short}. Don't wait for it."),
+            );
+            return;
+        };
+        self.board.update(id, |a| {
+            a.status = "recovering".into();
+            a.detail = "its answer broke off; it carries on in a moment".into();
+            a.why = said.into();
+        });
+        let mut wait = BREATHERS[(tries as usize - 1).min(BREATHERS.len() - 1)];
+        let (s, id) = (self.clone(), id.to_string());
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                let busy = s.care(&id, |l| {
+                    // The person was faster, or something else happened to it.
+                    if s.is_stopping() || l.care.trouble != Some(Trouble::Request) || !l.care.again
+                    {
+                        return None;
+                    }
+                    if !l.busy {
+                        l.care.trouble = None;
+                        l.care.cut_off = false;
+                        l.resume = Some(CARRY_ON.into());
+                    }
+                    Some(l.busy)
+                });
+                match busy.flatten() {
+                    None => return,
+                    // The turn that failed hasn't quite ended.
+                    Some(true) => wait = 1,
+                    Some(false) => break,
+                }
+            }
+            s.board.update(&id, |a| {
+                a.status = "idle".into();
+                a.detail = "carrying on".into();
+                a.why = String::new();
+            });
+            s.flush(&id);
         });
     }
 
@@ -613,6 +685,13 @@ impl Swarm {
     }
 }
 
+/// Whether a model server turned a request down (Betty: "the model server answered 400: …"), rather than failing at it.
+fn turned_down(said: &str) -> bool {
+    said.split("server answered ")
+        .nth(1)
+        .is_some_and(|code| code.starts_with('4'))
+}
+
 /// Whether an SSH login failed for want of a password, rather than for want of a computer.
 fn signed_out(why: &str) -> bool {
     let why = why.to_lowercase();
@@ -642,6 +721,20 @@ pub(super) fn leave_pid(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_turned_down_is_not_sent_again() {
+        assert!(turned_down(
+            "the model server answered 400: the prompt is too long"
+        ));
+        for said in [
+            "the model server reported: UR_RESULT_ERROR_DEVICE_LOST",
+            "the model server answered 500: out of memory at 4096",
+            "couldn't understand the model server's reply: 4",
+        ] {
+            assert!(!turned_down(said), "{said}");
+        }
+    }
 
     #[test]
     fn a_locked_computer_is_not_a_missing_one() {

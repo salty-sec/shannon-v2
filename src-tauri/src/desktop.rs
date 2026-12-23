@@ -195,6 +195,12 @@ async fn swarm_retry(hub: H<'_>, id: String) -> Result<(), String> {
 }
 
 /// Call an agent of the running swarm (by its id), or the person ("person"), something else from now on.
+/// Which computers are being kept awake for agents at work, and which can't be.
+#[tauri::command]
+fn awake(hub: H<'_>) -> Value {
+    json!(hub.awake())
+}
+
 #[tauri::command]
 async fn swarm_rename(hub: H<'_>, id: String, called: String) -> Result<(), String> {
     hub.swarm()
@@ -474,6 +480,7 @@ pub fn run() {
                 let _ = window.emit(name, payload);
             });
             let hub = Hub::new(emit);
+            hub.keep_computers_awake();
             let config = link::Config::load();
             let on = config.enabled;
             let link = Link::new(hub.clone(), config);
@@ -506,6 +513,7 @@ pub fn run() {
             swarm_post,
             swarm_rename,
             swarm_retry,
+            awake,
             voice_listen,
             voice_finish,
             voice_forget,

@@ -88,6 +88,10 @@ python3 "$here/handover.py" make "$work/helper/high"
 PATH=$here/bin:$PATH SHANNON_SELFTEST=$1 "${SHANNON:-../src-tauri/target/debug/shannon}"
 if [ "$1" = files ]; then python3 "$here/handover.py" same "$work/helper/high" "$work/lead/high"; fi
 if [ "$1" = away ]; then
+    for who in here there; do
+        grep -q "^$who --what=idle" "$work/kept-awake" || { echo "FAIL keeping the computer $who awake"; exit 1; }
+    done
+    echo "[selftest] PASS both computers were asked to stay awake"
     cmp "$work/there/helper/report.bin" "$XDG_STATE_HOME"/shannon-v2/outbox/*/file || { echo "FAIL the file for the phone"; exit 1; }
     echo "[selftest] PASS the file for the phone is the file that was sent, byte for byte"
 fi

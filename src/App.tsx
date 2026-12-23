@@ -17,7 +17,7 @@ import { Swarm } from './components/Swarm'
 import { Edges, TitleBar } from './components/TitleBar'
 import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconSidebar, IconSwarm, IconX } from './components/icons'
 import { ago, titleOf } from './format'
-import { look, machines, pick } from './machines'
+import { followAwake, look, machines, pick } from './machines'
 import { changeLook, machineName, settings } from './settings'
 import { using, wantStart, wantStop } from './servers'
 import { chime } from './sound'
@@ -54,6 +54,8 @@ export default function App() {
   // What handlers that outlive a render read.
   const now = useRef({ sessions, convs, swarm, active })
   now.current = { sessions, convs, swarm, active }
+
+  useEffect(followAwake, [])
 
   // Betty's events arrive in bursts while a model streams: they are folded in once a frame.
   const queue = useRef<[string, BettyEvent][]>([])

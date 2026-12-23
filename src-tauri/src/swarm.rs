@@ -183,6 +183,16 @@ impl Live {
         }
     }
 
+    /// Whether it is in a turn, or about to be: starting, or being brought back.
+    fn at_work(&self) -> bool {
+        match self.care.trouble {
+            None => self.busy || !self.ready,
+            Some(Trouble::Computer | Trouble::Betty) => false,
+            Some(Trouble::Server) => self.care.at_work,
+            Some(Trouble::Request) => self.busy || self.care.holds(),
+        }
+    }
+
     /// Its computer's SSH destination; None for this one.
     fn host(&self) -> Option<String> {
         Some(self.spec.host.trim().to_string()).filter(|h| !h.is_empty())
@@ -833,24 +843,8 @@ impl Swarm {
                     self.server_down(name, "its model isn’t running", &m);
                 } else {
                     self.board.activity(name, "error", &m);
-                    // The server is there and said no: that the conversation is too long for it, say.
                     if m.to_lowercase().contains("server") {
-                        let short: String = m.chars().take(200).collect();
-                        if let Some(l) = self.live.lock().unwrap().get_mut(name) {
-                            l.care.trouble = Some(Trouble::Request);
-                        }
-                        self.board.update(name, |a| {
-                            a.status = "error".into();
-                            a.detail = short.chars().take(160).collect();
-                            a.why = m.clone();
-                        });
-                        let called = self.board.called(name);
-                        self.tell(
-                            name,
-                            &format!(
-                                "{called} was stopped by an error: {short}. Don't wait for it."
-                            ),
-                        );
+                        self.request_failed(name, &m);
                     }
                 }
             }
@@ -1031,6 +1025,19 @@ impl Swarm {
             l.resume = resume;
             l.queue = msgs;
         }
+    }
+
+    /// The computers this team needs awake: everyone's while anyone is at work, because whoever is next in line has to
+    /// be there when their turn comes. One that can't be reached isn't waited for.
+    pub fn computers_at_work(&self) -> BTreeSet<String> {
+        let g = self.live.lock().unwrap();
+        if self.is_stopping() || !g.values().any(Live::at_work) {
+            return BTreeSet::new();
+        }
+        g.values()
+            .filter(|l| l.care.trouble != Some(Trouble::Computer))
+            .map(|l| l.host().unwrap_or_default())
+            .collect()
     }
 
     fn check_health(self: &Arc<Self>) {

@@ -429,6 +429,11 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await picture('after-a-crash')
     $<HTMLElement>('.agent-panel [aria-label=Close]')!.click()
 
+    // An answer breaks off with an error, and the server is well again right after.
+    const quiet = told()
+    const broke = await work('break off once', 1)
+    await check('an agent whose answer broke off carries on by itself, and the team isn’t bothered', /coming back: Its answer broke off/i.test(broke) && told() === quiet && /Made it, after all/.test($('.tasks-pane')!.textContent ?? ''), broke)
+
     // It hangs: the turn is ended by hand, and begun again.
     let stalled = ''
     await work('hang once', 0.4, async () => {
@@ -454,6 +459,22 @@ export async function selftest(o: SelftestOptions, parts: string) {
     // Its Betty is killed.
     let seen = await work('lose Betty once', 1)
     await check('an agent whose Betty was killed carries on', /coming back: Its Betty/.test(seen) && /Made it, after all/.test($('.tasks-pane')!.textContent ?? ''), seen)
+
+    // The team has just worked, so both computers are kept awake, until the person would rather not.
+    await openSection('Computers and models')
+    const kept = () => words('.settings .set-machine').filter((m) => m.includes('Kept awake')).length
+    await until('both computers to be kept awake', () => kept() === 2, 0.3)
+    await picture('kept-awake')
+    const keep = () => labelled('Keep computers awake while agents work')!
+    keep().click()
+    await until('them to be let go', () => kept() === 0, 0.3)
+    const off = keep().getAttribute('aria-checked') === 'false'
+    keep().click()
+    await until('the switch to be on again', () => keep().getAttribute('aria-checked') === 'true', 0.1)
+    await check('computers are kept awake while the team works, unless that is turned off', off)
+    await sleep(500)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await until('the board', () => !$('.settings') && $('.messages-pane textarea'), 0.2)
 
     // Its computer drops off the network, and comes back.
     seen = await work('unplug once', 1, async () => {

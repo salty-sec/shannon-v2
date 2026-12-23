@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for systemd-inhibit in the self-test, so that nobody's real computer is kept awake by it. It writes down
+# which one was asked (this one, or the folder that tests/bin/ssh takes for another), and runs what it was given.
+case $HOME in "$SHANNON_TEST"/there) who=there ;; *) who=here ;; esac
+echo "$who $1" >> "$SHANNON_TEST/kept-awake"
+while [ "$1" != sh ]; do shift; done
+exec "$@"

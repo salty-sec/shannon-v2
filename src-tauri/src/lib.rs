@@ -5,6 +5,8 @@
 #[cfg(desktop)]
 pub mod agent;
 #[cfg(desktop)]
+pub mod awake;
+#[cfg(desktop)]
 pub mod board;
 #[cfg(desktop)]
 mod desktop;
