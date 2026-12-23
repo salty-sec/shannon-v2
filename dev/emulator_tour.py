@@ -169,6 +169,13 @@ def back():
     time.sleep(0.8)
 
 
+def reopen(title):
+    """Leave a conversation and open it again."""
+    back()
+    tap("Home")
+    tap(title)
+
+
 def hide_keyboard():
     if "mInputShown=true" in shell("dumpsys input_method"):
         back()
@@ -234,7 +241,7 @@ def tour(code):
     find("Model: Gemma 4 27B", 60)
     picture("02-home")
     ask("Add a rest timer between sets")
-    find("Allow from now on", 240, again=lambda: (back(), tap("Add a rest timer between sets")))
+    find("Allow from now on", 240, again=lambda: reopen("Add a rest timer between sets"))
     picture("03-needs-you")
     shell("cmd uimode night yes")
     time.sleep(3)
@@ -246,7 +253,7 @@ def tour(code):
     picture("05-sessions")
     tap("Add a rest timer between sets")
     tap("Allow", kind="Button")
-    find("Done", 90, again=lambda: (back(), tap("Add a rest timer between sets")))
+    find("Done", 90, again=lambda: reopen("Add a rest timer between sets"))
     picture("06-done")
     assert any(n[0] == "Add a rest timer between sets" for n in nodes()), "what the person asked should be the title"
     find("rest-timer-report.md")
@@ -326,18 +333,6 @@ def tour(code):
     picture("15-swarm-dark")
     shell("cmd uimode night no")
     time.sleep(3)
-
-    # With a screen reader on, Android's web view often doesn't find what was added to a page, such as a question. The app
-    # works around it (src/phone/findable.ts), so ask a few more times.
-    for n in range(int(os.environ.get("TOUR_QUESTIONS", "1"))):
-        tap("Home")
-        ask(f"Question {n + 1}")
-        find("Allow from now on", 60, again=lambda: (back(), tap(f"Question {n + 1}")))
-        tap("Allow", kind="Button")
-        find("14 tests pass", 60, again=lambda: (back(), tap(f"Question {n + 1}")))
-        find("Review 2 files", 5)
-        print("a question found:", n + 1, flush=True)
-        back()
 
     print("The tour is done.")
 

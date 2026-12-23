@@ -47,7 +47,7 @@ export function pickPalette(palette: Palette, x: number, y: number) {
 declare global {
   interface Window {
     /** What the system's bars cover of the page (MainActivity.kt). */
-    ShannonEdges?: { top(): number; bottom(): number }
+    ShannonEdges?: { top(): number; bottom(): number; fresh?(): void }
   }
 }
 

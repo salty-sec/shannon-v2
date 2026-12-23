@@ -18,6 +18,12 @@ class Edges {
   @JavascriptInterface fun top() = top
   @JavascriptInterface fun bottom() = bottom
 
+  /** Set by the activity: draw all of the page again. */
+  var whole: () -> Unit = {}
+
+  /** The page shows another screen. */
+  @JavascriptInterface fun fresh() = whole()
+
   fun set(top: Float, bottom: Float) {
     this.top = top
     this.bottom = bottom
@@ -54,7 +60,22 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     page = webView
+    edges.whole = ::drawWhole
     webView.addJavascriptInterface(edges, "ShannonEdges")
+  }
+
+  /**
+   * Android draws only the parts of a page that changed, and keeps the rest from the frame before. After a new screen, or
+   * after coming back, that sometimes left pieces of an older frame standing (seen on the emulator). So then all of it is
+   * drawn, once at the start and once when things have settled.
+   */
+  private fun drawWhole() {
+    for (after in longArrayOf(0, 120, 500)) page?.postInvalidateDelayed(after)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    drawWhole()
   }
 
   /** The app went dark or light while it was open: the page follows by itself, what is behind it must be told. */

@@ -70,7 +70,10 @@ export default function App() {
       off.then((f) => f())
     }
   }, [])
-  useEffect(() => setError(''), [route])
+  useEffect(() => {
+    setError('')
+    window.ShannonEdges?.fresh?.()
+  }, [route])
 
   if (!h.link) return null
 
