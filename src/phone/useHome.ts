@@ -4,7 +4,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BettyEvent, Summary, SwarmConfig } from '../api'
 import { apply, fresh, type Conversation } from '../state'
-import { fromSnapshot, noSwarm, swarmApply, type SwarmView } from '../swarm'
+import { fromSnapshot, noSwarm, swarmApply, type SwarmView } from '../team'
+import { settings } from '../settings'
+import { wear } from './look'
 import { home, onPush, onStatus, phone, type HomeState, type LinkStatus, type Push, type SentFile } from './link'
 
 export interface Known {
@@ -46,7 +48,9 @@ function change(k: Known, p: Push): Known {
 
 /** `open` is the conversation on the screen (`swarm:lead` for a swarm's agent), or null. */
 export function useHome(open: string | null) {
-  const [link, setLink] = useState<LinkStatus | null>(null)
+  const [link, keepLink] = useState<LinkStatus | null>(null)
+  // Answers and events can cross on their way here.
+  const setLink = useCallback((s: LinkStatus) => keepLink((l) => (l && l.n > s.n ? l : s)), [])
   const [known, setKnown] = useState<Known>(nothing)
   const [talk, setTalk] = useState<{ id: string; c: Conversation } | null>(null)
   const [visible, setVisible] = useState(!document.hidden)
@@ -63,6 +67,8 @@ export function useHome(open: string | null) {
       const s = await home.state()
       if (reading.current !== mine) return
       reading.current = null
+      wear(s.settings)
+      if (s.settings?.machines?.length) settings.set((x) => ({ ...x, machines: s.settings!.machines! }))
       setKnown(mine.filter((p) => 'seq' in p && p.seq > s.seq).reduce(change, read(s)))
     } catch {
       // The connection went; connecting again reads it anew.

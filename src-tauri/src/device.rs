@@ -74,6 +74,20 @@ mod android {
         .map(|_| ())
     }
 
+    pub async fn link(app: &AppHandle, url: &str) -> Result<(), String> {
+        ask::<Value>(app, "link", json!({"url": url}))
+            .await
+            .map(|_| ())
+    }
+
+    pub fn theme(app: &AppHandle, theme: &str) {
+        tell(app, "theme", json!({"what": theme}));
+    }
+
+    pub fn feel(app: &AppHandle, what: &str) {
+        tell(app, "feel", json!({"what": what}));
+    }
+
     pub fn notify(app: &AppHandle, n: &News) {
         tell(app, "notify", json!(n));
     }
@@ -129,6 +143,24 @@ mod preview {
         println!("[phone] {} {uri}", if share { "share" } else { "open" });
         Ok(())
     }
+
+    pub async fn link(_: &AppHandle, url: &str) -> Result<(), String> {
+        println!("[phone] link: {url}");
+        Ok(())
+    }
+
+    pub fn theme(app: &AppHandle, theme: &str) {
+        use tauri::{Manager, Theme};
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.set_theme(match theme {
+                "dark" => Some(Theme::Dark),
+                "light" => Some(Theme::Light),
+                _ => None,
+            });
+        }
+    }
+
+    pub fn feel(_: &AppHandle, _: &str) {}
 
     pub fn notify(_: &AppHandle, n: &News) {
         println!("[phone] notification: {} / {}", n.title, n.text);

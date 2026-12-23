@@ -138,6 +138,26 @@ def write(words, text):
         shell("; sleep 0.1; ".join(f"input text '{'%s' if c == ' ' else c}'" for c in text))
 
 
+def scroll_to(words, kind=None):
+    """Drag the page up until the words are well clear of the tabs."""
+    wide, high = map(int, re.findall(r"\d+", shell("wm size").splitlines()[-1])[:2])
+    for _ in range(8):
+        if any(words in n[0] and n[2] < high * 0.75 and (kind is None or kind in n[3]) for n in nodes()):
+            return
+        shell(f"input swipe {wide // 2} {high * 6 // 10} {wide // 2} {high * 3 // 10} 400")
+        time.sleep(0.8)
+    picture("lost")
+    raise SystemExit(f"never scrolled to {words!r}")
+
+
+def ask(text):
+    """Ask for something from the home screen."""
+    find("Model: Gemma 4 27B", 60)
+    write("Ask Gemma 4 27B to build something", text)
+    hide_keyboard()
+    tap("Send")
+
+
 def back():
     shell("input keyevent BACK")
     time.sleep(0.8)
@@ -173,6 +193,7 @@ def main():
     try:
         tour(code)
     finally:
+        shell("settings delete global animator_duration_scale", check=False)
         undo()
         home.terminate()
 
@@ -193,13 +214,10 @@ def tour(code):
     find("Nothing running")
 
     # A conversation, up to the question it asks.
-    tap("New conversation")
-    find("Gemma 4 27B")
-    write("What should it do?", "Add a rest timer between sets")
-    hide_keyboard()
-    picture("02-new")
-    tap("Start in troc-fitness")
-    find("Allow for this session", 240)
+    find("Model: Gemma 4 27B", 60)
+    picture("02-home")
+    ask("Add a rest timer between sets")
+    find("Allow from now on", 240)
     picture("03-needs-you")
     shell("cmd uimode night yes")
     time.sleep(3)
@@ -220,10 +238,13 @@ def tour(code):
     picture("07-changes")
     back()
     tap("Details")
-    find("of 128K tokens")
+    find("of 131,072 tokens")
     picture("08-details")
     back()
     back()
+
+    # The rest with Android's animations off, which the app goes along with: an emulator has no graphics chip.
+    shell("settings put global animator_duration_scale 0")
 
     # The file it sent.
     tap("Files")
@@ -236,6 +257,9 @@ def tour(code):
 
     # Watching, which asks to notify.
     tap("Settings")
+    find("Cyberpunk")
+    picture("10-settings")
+    scroll_to("Tell me when something needs me")
     tap("Tell me when something needs me")
     find("Allow", kind="Button")
     for _ in range(20):
@@ -249,20 +273,21 @@ def tour(code):
         picture("lost")
         raise SystemExit(f"it isn't watching; there was: {[n[0] for n in nodes()]}")
     find("Settings")
-    picture("10-settings")
+    picture("10-settings-more")
 
     # A swarm, left to work with the app closed.
     tap("Swarm")
-    tap("Start it again")
+    tap("Start the swarm")
     find("Give them a task", 30)
     write("Message lead", "Build a unit converter")
     tap("Send")
     find("Your piece", 40)
     hide_keyboard()
     picture("11-swarm-board")
-    tap("Agents")
-    find("builder")
-    picture("12-swarm-agents")
+    tap("builder")
+    find("Back")
+    picture("12-swarm-agent")
+    back()
     shell("input keyevent HOME")
     end = time.time() + 150
     while time.time() < end:
@@ -285,16 +310,12 @@ def tour(code):
     shell("cmd uimode night no")
     time.sleep(3)
 
-    # With a screen reader on, Android's web view often leaves out what appeared last, such as a question. The app works
-    # around it (Say in src/phone/parts.tsx), so ask a few more times.
-    for n in range(int(os.environ.get("TOUR_QUESTIONS", "4"))):
-        tap("Sessions")
-        tap("New conversation")
-        find("Gemma 4 27B")
-        write("What should it do?", f"Question {n + 1}")
-        hide_keyboard()
-        tap("Start in troc-fitness")
-        find("Allow for this session", 40)
+    # With a screen reader on, Android's web view often doesn't find what was added to a page, such as a question. The app
+    # works around it (src/phone/findable.ts), so ask a few more times.
+    for n in range(int(os.environ.get("TOUR_QUESTIONS", "1"))):
+        tap("Home")
+        ask(f"Question {n + 1}")
+        find("Allow from now on", 60)
         tap("Allow", kind="Button")
         find("14 tests pass", 60)
         find("Review 2 files", 5)

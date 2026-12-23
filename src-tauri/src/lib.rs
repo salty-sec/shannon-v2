@@ -10,18 +10,30 @@ pub mod board;
 mod desktop;
 mod device;
 #[cfg(desktop)]
+pub mod files;
+#[cfg(desktop)]
+pub mod glass;
+#[cfg(desktop)]
+pub mod history;
+#[cfg(desktop)]
 pub mod hub;
 #[cfg(desktop)]
 pub mod link;
+#[cfg(desktop)]
+pub mod machines;
 #[cfg(desktop)]
 mod mcp;
 #[cfg(desktop)]
 pub mod outbox;
 mod phone;
 #[cfg(desktop)]
+pub mod preview;
+#[cfg(desktop)]
 pub mod store;
 #[cfg(desktop)]
 pub mod swarm;
+#[cfg(desktop)]
+pub mod voice;
 
 #[cfg(desktop)]
 pub use desktop::run;
@@ -58,6 +70,9 @@ pub fn run_phone() {
             phone::phone_save_text,
             phone::phone_open,
             phone::phone_route,
+            phone::phone_theme,
+            phone::phone_feel,
+            phone::open_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Shannon");

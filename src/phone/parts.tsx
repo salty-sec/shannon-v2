@@ -1,62 +1,27 @@
-// The small pieces the phone's screens share: icons, the top bar, words for times and sizes.
-import { useEffect, useState, type ReactNode } from 'react'
-
-// Line icons in a 16-unit box, from the Quiet design.
-const ICONS = {
-  back: 'M10 3 5 8l5 5',
-  chevron: 'M6 3.5 10.5 8 6 12.5',
-  plus: 'M8 3v10M3 8h10',
-  check: 'M3 8.5 6.5 12 13 4.5',
-  folder: 'M2 4.5a1 1 0 0 1 1-1h3.5l1.5 1.5h5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z',
-  term: 'M2.5 3h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM4.5 6.5 6.5 8l-2 1.5M8 10h3.5',
-  file: 'M4 1.5h5L12.5 5v9a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V2a.5.5 0 0 1 .5-.5zM9 1.5V5h3.5',
-  edit: 'M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3',
-  up: 'M8 13V3M4 7l4-4 4 4',
-  down: 'M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10',
-  share: 'M8 10V2M5 4.5 8 1.5l3 3M4 7H3v7h10V7h-1',
-  layers: 'M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3',
-  chat: 'M2.5 3h11v7.5h-6L4.5 13v-2.5h-2z',
-  net: 'M8 3.5a1.5 1.5 0 1 0 0-.01M3 12a1.5 1.5 0 1 0 0-.01M13 12a1.5 1.5 0 1 0 0-.01M8 5v3M8 8l-4 3M8 8l4 3',
-  gear: 'M8 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.5 1.5M11.5 11.5 13 13M3 13l1.5-1.5M11.5 4.5 13 3',
-  stop: 'M4.5 4.5h7v7h-7z',
-  eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
-  gauge: 'M2.5 12a6 6 0 1 1 11 0M8 9.5 11 6',
-  question: 'M6 6a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.4M8 11.8h.01M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z',
-  monitor: 'M2 3h12v8H2zM6 14h4',
-}
-
-export function Icon({ name, size = 18 }: { name: keyof typeof ICONS; size?: number }) {
-  return (
-    <svg className="icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-      <path d={ICONS[name]} />
-    </svg>
-  )
-}
-
-export function Mark({ size = 28 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" className="mark">
-      <circle cx="9" cy="9" r="9" />
-      <path d="M3 9 Q6 3 9 9 T15 9" />
-    </svg>
-  )
-}
+// The small pieces the phone's screens share: the bar at the top, sheets that come up from the bottom, choices, and
+// words for times and sizes. Icons, dots, rings and buttons are the desktop's.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { clock } from '../format'
+import { IconCheck, IconChevron } from '../components/icons'
+import { feel } from './look'
 
 export const go = (route: string) => (location.hash = route)
 /** Move between tabs without leaving a trail for the back gesture. */
 export const swap = (route: string) => location.replace(route)
+const back = () => (history.length > 1 ? history.back() : swap('#/'))
 
-export function Top({ title, sub, back, children }: { title: string; sub?: ReactNode; back?: boolean; children?: ReactNode }) {
+export function Bar({ title, sub, up, children }: { title: ReactNode; sub?: ReactNode; up?: boolean; children?: ReactNode }) {
   return (
-    <header className="top">
-      {back && (
-        <button className="tap" aria-label="Back" onClick={() => (history.length > 1 ? history.back() : swap('#/'))}>
-          <Icon name="back" size={20} />
+    <header className={`bar${up ? ' up' : ''}`}>
+      {up && (
+        <button className="icon-btn" aria-label="Back" onClick={back}>
+          <IconChevron size={22} className="flip" />
         </button>
       )}
-      <div className="titles">
-        <h1>{title}</h1>
-        {sub && <div className="sub">{sub}</div>}
+      <div className="bar-words">
+        <h2>{title}</h2>
+        {sub && <small>{sub}</small>}
       </div>
       {children}
     </header>
@@ -64,18 +29,131 @@ export function Top({ title, sub, back, children }: { title: string; sub?: React
 }
 
 /**
+ * A sheet over the screen, from the bottom. Whoever opens it takes a step in the history first (`step`), which Android's
+ * back gesture takes back; that closes it, as does a tap beside it or a drag down.
+ */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const [leaving, setLeaving] = useState(false)
+  const done = useRef(onClose)
+  done.current = onClose
+  const from = useRef<number | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const popped = () => setLeaving(true)
+    addEventListener('popstate', popped)
+    return () => removeEventListener('popstate', popped)
+  }, [])
+  useEffect(() => {
+    if (!leaving) return
+    const t = setTimeout(() => done.current(), 190)
+    return () => clearTimeout(t)
+  }, [leaving])
+  const drag = (y: number) => {
+    if (from.current !== null && box.current) box.current.style.translate = `0 ${Math.max(0, y - from.current)}px`
+  }
+  return createPortal(
+    <div className={`sheet-back${leaving ? ' leaving' : ''}`} onClick={(e) => e.target === e.currentTarget && history.back()}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} ref={box}>
+        <header
+          onPointerDown={(e) => {
+            from.current = e.clientY
+            e.currentTarget.setPointerCapture(e.pointerId)
+          }}
+          onPointerMove={(e) => drag(e.clientY)}
+          onPointerUp={(e) => {
+            const far = e.clientY - (from.current ?? e.clientY)
+            from.current = null
+            if (far > 70) history.back()
+            else if (box.current) box.current.style.translate = ''
+          }}
+          onPointerCancel={() => (from.current = null)}
+        >
+          <i />
+          <h2>{title}</h2>
+        </header>
+        <div className="sheet-in">{children}</div>
+      </div>
+    </div>,
+    document.querySelector('.app') ?? document.body,
+  )
+}
+
+const step = () => history.pushState({ sheet: true }, '')
+
+export type Option = [value: string, label: string, hint?: string]
+
+export function Options({ value, options, onPick }: { value: string; options: Option[]; onPick: (v: string) => void }) {
+  return (
+    <div className="options" role="radiogroup">
+      {options.map(([v, label, hint]) => (
+        <button key={v} role="radio" aria-checked={v === value} onClick={() => (feel(), onPick(v))}>
+          <span className="grow">
+            {label}
+            {hint && <small>{hint}</small>}
+          </span>
+          {v === value && <IconCheck size={18} />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A choice under the message box, which opens a sheet with the others. */
+export function Choice({ icon, title, value, options, onChange, more }: { icon?: ReactNode; title: string; value: string; options: Option[]; onChange: (v: string) => void; more?: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => history.back(), [])
+  return (
+    <>
+      <button className="pick" aria-label={`${title}: ${options.find(([v]) => v === value)?.[1] ?? value}`} onClick={() => (feel(), step(), setOpen(true))}>
+        {icon}
+        <span className="pick-label">{options.find(([v]) => v === value)?.[1] ?? value}</span>
+        <IconChevron size={12} className="chev" />
+      </button>
+      {open && (
+        <Sheet title={title} onClose={() => setOpen(false)}>
+          <Options value={value} options={options} onPick={(v) => (onChange(v), close())} />
+          {more?.(close)}
+        </Sheet>
+      )}
+    </>
+  )
+}
+
+export function Segmented<T extends string>({ value, options, label, onChange }: { value: T; options: [T, ReactNode][]; label: string; onChange: (v: T) => void }) {
+  const at = Math.max(0, options.findIndex(([v]) => v === value))
+  return (
+    <div className="segmented" role="tablist" aria-label={label} style={{ '--n': options.length, '--at': at } as React.CSSProperties}>
+      {options.map(([v, name]) => (
+        <button key={v} role="tab" aria-selected={v === value} onClick={() => (feel(), onChange(v))}>
+          {name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Switch({ on, label, hint, onChange }: { on: boolean; label: string; hint?: string; onChange: (on: boolean) => void }) {
+  return (
+    <button className="set-row" role="switch" aria-checked={on} onClick={() => (feel(), onChange(!on))}>
+      <span className="grow">
+        <b>{label}</b>
+        {hint && <small>{hint}</small>}
+      </span>
+      <span className="switch" aria-hidden="true" aria-checked={on}>
+        <i />
+      </span>
+    </button>
+  )
+}
+
+/**
  * Says, to a screen reader, what has just changed on the screen. `about` is what the words are about, so that the same
- * words about something new are said again.
- *
- * The short wait is needed. While much changes at once, Android's web view (seen in version 133) can leave the last
- * change out of what a screen reader finds, a question and its buttons for example, until something else changes. This
- * is that something else, once the rest has settled. `dev/emulator_tour.py` checks it.
+ * words about something new are said again. It waits until the change can be found on the screen (see findable.ts).
  */
 export function Say({ text, about }: { text: string; about?: string | number }) {
   const [said, setSaid] = useState('')
   useEffect(() => {
-    if ('SW'.includes((window as any).V)) setSaid('')
-    const t = setTimeout(() => setSaid((before) => (before === text && text ? text + '\u00a0' : text)), 700)
+    const t = setTimeout(() => setSaid((before) => (before === text && text ? text + '\u00a0' : text)), 900)
     return () => clearTimeout(t)
   }, [text, about])
   return (
@@ -85,25 +163,14 @@ export function Say({ text, about }: { text: string; about?: string | number }) 
   )
 }
 
-export function Empty({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="empty">
-      <h2>{title}</h2>
-      {children}
-    </div>
-  )
-}
-
-export function Switch({ on, label, hint, onChange }: { on: boolean; label: string; hint: string; onChange: (on: boolean) => void }) {
-  return (
-    <button className="switch" role="switch" aria-checked={on} onClick={() => onChange(!on)}>
-      <span className="grow">
-        <span className="label">{label}</span>
-        <span className="hint">{hint}</span>
-      </span>
-      <span className="track" aria-hidden="true" />
-    </button>
-  )
+/** How long something has been going on. */
+export function Clock({ since }: { since: number }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return <time>{clock(Date.now() - since)}</time>
 }
 
 /** now, 5m, 3h, 2d */
@@ -120,9 +187,3 @@ export function bytes(n: number): string {
   if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)} KB`
   return `${(n / 1e6).toFixed(1)} MB`
 }
-
-export const duration = (s: number) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`)
-
-export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
-
-export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p

@@ -265,7 +265,7 @@ fn too_big(n: u64) -> String {
 }
 
 async fn copy_local(cwd: &str, path: &str, to: &Path) -> Result<u64, String> {
-    let root = std::fs::canonicalize(agent::expand_home(cwd)).map_err(|e| e.to_string())?;
+    let root = std::fs::canonicalize(agent::local_dir(cwd)).map_err(|e| e.to_string())?;
     // canonicalize follows links, so a link out of the folder is seen for what it is.
     let real = std::fs::canonicalize(root.join(path)).map_err(|_| NOT_A_FILE.to_string())?;
     if !real.starts_with(&root) {
@@ -282,11 +282,7 @@ async fn copy_local(cwd: &str, path: &str, to: &Path) -> Result<u64, String> {
 }
 
 async fn copy_remote(host: &str, cwd: &str, path: &str, to: &Path) -> Result<u64, String> {
-    let dir = match cwd.strip_prefix("~/") {
-        Some(rest) => format!("\"$HOME\"/{}", sh_quote(rest)),
-        None if cwd == "~" => "\"$HOME\"".into(),
-        None => sh_quote(cwd),
-    };
+    let dir = agent::remote_dir(cwd);
     // Prints the real path when the file is inside the folder, so what is checked is what is then read.
     let check = format!(
         "cd {dir} && root=$(pwd -P) && p=$(realpath -- {f}) && [ -f \"$p\" ] || {{ echo '{NOT_A_FILE}' >&2; exit 1; }}; \
@@ -301,7 +297,7 @@ async fn copy_remote(host: &str, cwd: &str, path: &str, to: &Path) -> Result<u64
     if size > MAX_FILE {
         return Err(too_big(size));
     }
-    let mut child = agent::ssh(host)
+    let mut child = agent::ssh(false)
         .arg(host)
         .arg("--")
         .arg(format!("cat -- {}", sh_quote(real)))

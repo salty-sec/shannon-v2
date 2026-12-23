@@ -1,9 +1,12 @@
 // The phone's own back end (src-tauri/src/phone.rs): the connection to Shannon at home, and what the device does.
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { Companion, Machine, Palette } from '../settings'
 import type { BettyEvent, BoardSnapshot, Profile, Summary, SwarmConfig, SwarmEvent } from '../api'
 
 export interface LinkStatus {
+  /** Goes up: the higher one is the newer one. */
+  n: number
   paired: boolean
   status: 'connected' | 'connecting' | 'offline' | 'unpaired'
   why: string
@@ -30,8 +33,10 @@ export interface HomeState {
   sessions: Summary[]
   swarm: BoardSnapshot | null
   files: SentFile[]
-  last_session: { host?: string; cwd?: string; profile?: string; mode?: string } | null
+  last_session: { host?: string; cwd?: string; profile?: string; mode?: string; folders?: Record<string, string[]> } | null
   saved_swarm: SwarmConfig | null
+  /** What Shannon at home wears and calls the person, for a phone that goes along with it. */
+  settings?: { you?: string; palette?: Palette; companion?: Companion | 'none'; machines?: Machine[] }
 }
 
 /** Something that happened at home. Its number (`seq`) only goes up. */
@@ -72,6 +77,9 @@ export const phone = {
   save: (id: string, name: string) => invoke<string>('phone_save', { id, name }),
   saveText: (name: string, text: string) => invoke<string>('phone_save_text', { name, text }),
   open: (uri: string, name: string, share = false) => invoke<void>('phone_open', { uri, name, share }),
+  /** Dark, light, or as the phone is set. */
+  theme: (theme: 'auto' | 'dark' | 'light') => invoke<void>('phone_theme', { theme }),
+  feel: (what: 'tick' | 'done') => invoke<void>('phone_feel', { what }),
   route: () => invoke<string | null>('phone_route'),
 }
 

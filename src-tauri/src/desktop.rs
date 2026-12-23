@@ -4,24 +4,84 @@
 use crate::{
     agent,
     board::Emit,
+    glass, history,
     hub::{Hub, Start},
     link::{self, Link},
-    store, swarm,
+    machines,
+    preview::{self, Place},
+    store, swarm, voice,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 type H<'a> = State<'a, Arc<Hub>>;
 type L<'a> = State<'a, Arc<Link>>;
+type V<'a> = State<'a, voice::Voice>;
+
+/// An SSH destination as the interface sends it: empty for this computer.
+fn on(host: &Option<String>) -> Option<&str> {
+    host.as_deref().map(str::trim).filter(|h| !h.is_empty())
+}
 
 /// Betty's model profiles on this computer, or on another over SSH.
 #[tauri::command]
 async fn profiles(host: Option<String>) -> Result<Value, String> {
-    agent::profiles(host.as_deref().filter(|h| !h.trim().is_empty())).await
+    agent::profiles(on(&host), false).await
 }
 
-/// Start a conversation: Betty in `cwd` with `profile`. Returns the session's id.
+/// A computer's profiles, with whether each one's model server is answering.
+#[tauri::command]
+async fn machine_status(host: Option<String>, ask: bool) -> Result<Value, String> {
+    machines::status(on(&host), ask).await
+}
+
+/// Start, stop or ask about a profile's model server.
+#[tauri::command]
+async fn model_server(
+    host: Option<String>,
+    profile: String,
+    action: String,
+) -> Result<String, String> {
+    machines::server(on(&host), &profile, &action).await
+}
+
+/// The conversations Betty has saved on a computer, newest first.
+#[tauri::command]
+async fn saved_sessions(host: Option<String>) -> Result<Value, String> {
+    history::list(on(&host)).await
+}
+
+/// One saved conversation's log.
+#[tauri::command]
+async fn saved_session(host: Option<String>, id: String) -> Result<Value, String> {
+    history::load(on(&host), &id).await
+}
+
+/// Whether a folder is there, on this computer or another; with `make`, make it first.
+#[tauri::command]
+async fn folder(host: Option<String>, path: String, make: bool) -> Result<bool, String> {
+    let Some(h) = on(&host) else {
+        let dir = agent::local_dir(&path);
+        if make {
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
+        }
+        return Ok(dir.is_dir());
+    };
+    let dir = agent::remote_dir(&path);
+    let make = if make {
+        format!("mkdir -p -- {dir} && ")
+    } else {
+        String::new()
+    };
+    let script = format!("{make}if [ -d {dir} ]; then echo yes; else echo no; fi");
+    let said = agent::run_quiet(Some(h), &script).await?;
+    Ok(String::from_utf8_lossy(&said).trim().ends_with("yes"))
+}
+
+/// Start a conversation: Betty in `cwd` with `profile`. Returns the session's id. `person` is what the person wants to
+/// be called.
 #[tauri::command]
 async fn start_session(
     hub: H<'_>,
@@ -30,6 +90,7 @@ async fn start_session(
     mode: Option<String>,
     host: Option<String>,
     resume: Option<String>,
+    person: Option<String>,
 ) -> Result<String, String> {
     hub.start(Start {
         cwd,
@@ -37,6 +98,7 @@ async fn start_session(
         mode,
         host,
         resume,
+        person,
     })
     .await
 }
@@ -49,9 +111,41 @@ async fn send(hub: H<'_>, session: String, message: Value) -> Result<(), String>
 
 /// End a conversation.
 #[tauri::command]
-async fn stop_session(hub: H<'_>, session: String) -> Result<(), String> {
+async fn stop_session(
+    hub: H<'_>,
+    preview: State<'_, preview::Preview>,
+    session: String,
+) -> Result<(), String> {
     hub.stop(&session).await;
+    preview.forget(&session).await;
     Ok(())
+}
+
+/// The address the side panel's preview loads a session's files under: a conversation's folder, a swarm agent's
+/// (`swarm:NAME`), or the swarm's board (`board`).
+#[tauri::command]
+async fn preview_address(
+    hub: H<'_>,
+    preview: State<'_, preview::Preview>,
+    session: String,
+) -> Result<String, String> {
+    let folder = |(host, cwd): (Option<String>, String)| match host {
+        Some(h) => Place::There(h, cwd),
+        None => Place::Here(agent::local_dir(&cwd)),
+    };
+    let place = if session == "board" || session.starts_with("swarm:") {
+        let swarm = hub.swarm().await.ok_or("No swarm is running.")?;
+        match session.strip_prefix("swarm:") {
+            Some(name) => folder(swarm.place(name).ok_or("That agent hasn't started.")?),
+            None => {
+                let board = swarm.board.clone();
+                Place::Board(Arc::new(move |name: &str| board.file(name)))
+            }
+        }
+    } else {
+        folder(hub.place(&session).ok_or("That conversation has ended.")?)
+    };
+    preview.address(&session, place).await
 }
 
 #[tauri::command]
@@ -79,13 +173,61 @@ async fn swarm_post(hub: H<'_>, to: String, text: String) -> Result<(), String> 
     hub.swarm()
         .await
         .ok_or("No swarm is running.")?
-        .post(&to, &text);
-    Ok(())
+        .post(&to, &text)
+        .map(|_| ())
+}
+
+/// Call an agent of the running swarm (by its id), or the person ("person"), something else from now on.
+#[tauri::command]
+async fn swarm_rename(hub: H<'_>, id: String, called: String) -> Result<(), String> {
+    hub.swarm()
+        .await
+        .ok_or("No swarm is running.")?
+        .rename(&id, &called)
 }
 
 #[tauri::command]
 async fn swarm_file(hub: H<'_>, name: String) -> Result<String, String> {
     hub.swarm_file(&name).await
+}
+
+/// Start recording what the person says. The speech server, if it isn't running, is started meanwhile.
+#[tauri::command]
+async fn voice_listen(
+    app: AppHandle,
+    voice: V<'_>,
+    config: voice::VoiceConfig,
+) -> Result<(), String> {
+    voice.listen(voice::telling(app.clone())).await?;
+    tauri::async_runtime::spawn(async move {
+        // What goes wrong is said when the recording is finished, which asks again.
+        let quiet: voice::Tell = Arc::new(|_| {});
+        let _ = app.state::<voice::Voice>().ready(&config, quiet).await;
+    });
+    Ok(())
+}
+
+/// Stop recording, and give back what was said.
+#[tauri::command]
+async fn voice_finish(
+    app: AppHandle,
+    voice: V<'_>,
+    config: voice::VoiceConfig,
+) -> Result<String, String> {
+    voice.finish(&config, voice::telling(app)).await
+}
+
+/// Stop recording and forget it.
+#[tauri::command]
+async fn voice_forget(voice: V<'_>) -> Result<(), String> {
+    voice.forget().await;
+    Ok(())
+}
+
+/// Whether the speech server answers.
+#[tauri::command]
+async fn voice_check(config: voice::VoiceConfig) -> Result<bool, String> {
+    voice::check(&config).await
 }
 
 #[tauri::command]
@@ -124,11 +266,140 @@ fn link_forget(link: L<'_>, id: String) -> Result<Value, String> {
     Ok(link.state())
 }
 
+/// Ask the desktop to blur what's behind the window, or to stop; says whether it does (glass.rs).
+#[tauri::command]
+async fn glass(window: WebviewWindow, on: bool, radius: i32) -> Result<bool, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let w = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(glass::behind(&w, on, radius));
+        })
+        .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())
+}
+
+/// Whether the desktop is set to dark, asked of its portal (Linux; the web view there doesn't always know). None where
+/// it can't be asked, and the web view's own answer stands.
+#[tauri::command]
+async fn desktop_dark() -> Option<bool> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let out = tokio::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--timeout=2",
+            "--dest=org.freedesktop.portal.Desktop",
+            "--object-path=/org/freedesktop/portal/desktop",
+            "--method=org.freedesktop.portal.Settings.ReadOne",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+        .await
+        .ok()?;
+    // 1 is dark, 2 light, 0 no preference: "(<uint32 1>,)".
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let n = text.split("uint32 ").nth(1)?.chars().next()?;
+    match n {
+        '1' => Some(true),
+        '0' | '2' => Some(false),
+        _ => None,
+    }
+}
+
+/// Tell the person something while they're looking elsewhere, through the desktop's own notifications.
+#[tauri::command]
+fn notify(title: String, body: String) {
+    let _ = std::process::Command::new("notify-send")
+        .args(["--app-name=Shannon", "--icon=shannon", "--"])
+        .args([title, body])
+        .spawn()
+        .map(|mut c| std::thread::spawn(move || c.wait()));
+}
+
+/// Open a web page in the person's browser (a link in a reply, or the preview's page).
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web addresses are opened.".into());
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(url)
+        .spawn()
+        .map(|mut c| {
+            std::thread::spawn(move || c.wait());
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// This program's version, the Betty it runs, and where their files are, for Settings.
+#[tauri::command]
+async fn about() -> Value {
+    let betty = agent::local_betty();
+    let version = agent::run(
+        None,
+        &format!("{} --version", agent::sh_quote(&betty)),
+        None,
+    )
+    .await;
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "betty": betty,
+        "betty_version": version.map(|v| v.trim().to_string()).ok(),
+        "config": store::dir().display().to_string(),
+    })
+}
+
+/// A picture of the window's page as it is drawn, written to `path` (for the self-test and the readme's pictures;
+/// only in development builds).
+#[tauri::command]
+async fn picture(window: WebviewWindow, path: String) -> Result<(), String> {
+    #[cfg(all(debug_assertions, target_os = "linux"))]
+    {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window
+            .with_webview(move |view| {
+                view.inner().snapshot(
+                    SnapshotRegion::Visible,
+                    SnapshotOptions::TRANSPARENT_BACKGROUND,
+                    None::<&gtk::gio::Cancellable>,
+                    move |result| {
+                        let written = result.map_err(|e| e.to_string()).and_then(|surface| {
+                            let mut f = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+                            let image = cairo::ImageSurface::try_from(surface)
+                                .map_err(|_| "not an image".to_string())?;
+                            image.write_to_png(&mut f).map_err(|e| e.to_string())
+                        });
+                        let _ = tx.send(written);
+                    },
+                );
+            })
+            .map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(all(debug_assertions, target_os = "linux")))]
+    {
+        let _ = (window, path);
+        Err("Only in development builds.".into())
+    }
+}
+
 /// Whether the interface should test itself (SHANNON_SELFTEST=1): it drives a conversation and a swarm through its
 /// own screens, reports each step through `report`, and quits.
 #[tauri::command]
-fn selftest() -> bool {
-    std::env::var("SHANNON_SELFTEST").is_ok_and(|v| v == "1")
+fn selftest() -> Option<String> {
+    std::env::var("SHANNON_SELFTEST")
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 #[tauri::command]
@@ -162,6 +433,8 @@ pub fn run() {
             let link = Link::new(hub.clone(), config);
             app.manage(hub);
             app.manage(link.clone());
+            app.manage(preview::Preview::default());
+            app.manage(voice::Voice::default());
             if on {
                 tauri::async_runtime::spawn(async move {
                     // What went wrong, if anything, shows in the phone window (link_state).
@@ -172,6 +445,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             profiles,
+            machine_status,
+            model_server,
+            saved_sessions,
+            saved_session,
+            folder,
             start_session,
             send,
             stop_session,
@@ -179,7 +457,19 @@ pub fn run() {
             swarm_stop,
             swarm_state,
             swarm_post,
+            swarm_rename,
+            voice_listen,
+            voice_finish,
+            voice_forget,
+            voice_check,
             swarm_file,
+            preview_address,
+            glass,
+            desktop_dark,
+            notify,
+            open_link,
+            about,
+            picture,
             load_config,
             save_config,
             link_state,
@@ -191,6 +481,11 @@ pub fn run() {
             quit,
             home
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Shannon");
+        .build(tauri::generate_context!())
+        .expect("error while starting Shannon")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<voice::Voice>().close();
+            }
+        });
 }

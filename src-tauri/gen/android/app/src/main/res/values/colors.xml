@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The same as the bg and accent colours in src/phone/phone.css. -->
-    <color name="window">#FBFBFA</color>
-    <color name="accent">#4F4FD6</color>
+    <!-- Aurora's ground (src/palettes.css), which is the palette until the computer says which one it wears. -->
+    <color name="window">#F3F3FB</color>
+    <!-- Shannon's cyan, on its notifications. -->
+    <color name="accent">#04788F</color>
+    <!-- The ground of Shannon's icon. -->
+    <color name="icon">#0E1014</color>
 </resources>

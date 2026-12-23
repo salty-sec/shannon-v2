@@ -130,10 +130,15 @@ impl Phone {
         }
     }
 
+    /// How things stand. `n` goes up, so that the interface can tell an older answer from a newer event: a command can
+    /// say "connecting" just after the event that says "connected".
     fn state(&self) -> Value {
+        // Taken before looking, so what is seen is never older than its number says.
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
         let home = self.home.lock().unwrap().clone();
         let (status, why) = self.status.lock().unwrap().clone();
         json!({
+            "n": n,
             "paired": home.is_some(),
             "status": status,
             "why": why,
@@ -772,6 +777,28 @@ pub async fn phone_open(
     share: bool,
 ) -> Result<(), String> {
     device::open(&phone.app, &uri, &name, share).await
+}
+
+/// Open a web page in the phone's browser (a link in a reply). The desktop's command has the same name, since both
+/// interfaces show replies the same way.
+#[tauri::command]
+pub async fn open_link(phone: PhoneState<'_>, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web addresses are opened.".into());
+    }
+    device::link(&phone.app, &url).await
+}
+
+/// Dark, light, or as the phone is set (auto).
+#[tauri::command]
+pub fn phone_theme(phone: PhoneState<'_>, theme: String) {
+    device::theme(&phone.app, &theme);
+}
+
+/// A tick under the finger: `tick` for a choice, `done` for something sent or answered.
+#[tauri::command]
+pub fn phone_feel(phone: PhoneState<'_>, what: String) {
+    device::feel(&phone.app, &what);
 }
 
 /// The screen a tapped notification asked for, once.

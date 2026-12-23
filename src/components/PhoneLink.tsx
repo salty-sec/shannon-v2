@@ -1,94 +1,42 @@
-// The phone link: turning it on, the address and the code to type on the phone, and the phones that may connect.
-import { useEffect, useState } from 'react'
+// Settings › Phone: the phone link. Turning it on, the address and the code to type on the phone, and the phones that
+// may connect.
+import { useCallback, useEffect, useState } from 'react'
 import { api, onLink, type LinkState } from '../api'
+import { say } from '../ui'
 
-export function PhoneLink({ onClose }: { onClose: () => void }) {
+export function PhoneLink({ children }: { children: (state: LinkState, enable: (on: boolean) => void) => React.ReactNode }) {
   const [state, setState] = useState<LinkState | null>(null)
   const [code, setCode] = useState('')
-  const [error, setError] = useState('')
-  const attempt = async (f: () => Promise<LinkState>) => {
-    setError('')
-    try {
-      setState(await f())
-    } catch (e) {
-      setError(String(e))
-    }
-  }
+  const attempt = useCallback((p: Promise<LinkState>) => void p.then(setState, (e) => say(String(e))), [])
   useEffect(() => {
-    attempt(api.linkState)
+    attempt(api.linkState())
     const off = onLink(() => {
       setCode('')
-      attempt(api.linkState)
+      attempt(api.linkState())
     })
-    return () => {
-      off.then((f) => f())
-    }
-  }, [])
+    return () => void off.then((f) => f())
+  }, [attempt])
   if (!state) return null
-  const problem = error || state.error
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="dialog" onClick={(e) => e.stopPropagation()}>
-        <h3>Shannon on your phone</h3>
-        <p className="hint" style={{ margin: 0 }}>
-          The phone app connects to this computer over your home network, or from anywhere over a VPN such as WireGuard. Shannon answers private addresses only. A paired phone can do what
-          you can do here, starting agents included.
-        </p>
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <input type="checkbox" checked={state.enabled} onChange={(e) => (setCode(''), attempt(() => api.linkEnable(e.target.checked)))} />
-          Let my phone connect
-        </label>
-        {state.enabled && state.listening && (
-          <>
-            <div className="field">
-              Address to type on the phone
-              {state.addresses.length === 0 && <span>No private network was found on this computer.</span>}
-              {state.addresses.map((a) => (
-                <span key={a.address} className="mono" style={{ color: 'var(--text)' }}>
-                  {a.address}
-                  {state.port === 4717 ? '' : `:${state.port}`} <span className="faint">{a.vpn ? 'VPN, works away from home' : `${a.name}, at home`}</span>
-                </span>
-              ))}
-            </div>
-            <div className="field">
-              Pairing code
-              {code ? (
-                <span className="mono" style={{ color: 'var(--text)', fontSize: 24, letterSpacing: '.08em' }}>
-                  {code}
-                </span>
-              ) : (
-                <div>
-                  <button className="btn" onClick={() => api.linkCode().then(setCode, (e) => setError(String(e)))}>
-                    Show a code
-                  </button>
-                </div>
-              )}
-              {code && <span>It pairs one phone, and works for ten minutes.</span>}
-            </div>
-          </>
-        )}
-        {state.phones.length > 0 && (
-          <div className="field">
-            Phones that may connect
-            {state.phones.map((p) => (
-              <div key={p.id} style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--text)' }}>
-                <span style={{ flex: 1 }}>
-                  {p.name} <span className="faint">since {new Date(p.paired * 1000).toLocaleDateString()}</span>
-                </span>
-                <button className="btn small danger" onClick={() => attempt(() => api.linkForget(p.id))}>
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        {problem && <div className="err">{problem}</div>}
-        <div className="actions">
-          <button className="btn primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </div>
-    </div>
+    <>
+      <p className="set-intro">The phone app connects to this computer over your home network, or from anywhere over a VPN such as WireGuard. Shannon answers private addresses only. A paired phone can do what you can do here, starting agents included.</p>
+      {children(state, (on) => (setCode(''), attempt(api.linkEnable(on))))}
+      {state.error && <p className="set-error">{state.error}</p>}
+      {state.enabled && state.listening && (
+        <>
+          <div className="label">Address to type on the phone</div>
+          {!state.addresses.length && <p className="set-error plain">No private network was found on this computer.</p>}
+          {state.addresses.map((a) => (
+            <div key={a.address} className="link-address"><code>{a.address}{state.port === 4717 ? '' : `:${state.port}`}</code><small>{a.vpn ? 'VPN, works away from home' : `${a.name}, at home`}</small></div>
+          ))}
+          <div className="label">Pairing code</div>
+          {code ? <p className="link-code"><b>{code}</b> It pairs one phone, and works for ten minutes.</p> : <button className="btn" onClick={() => void api.linkCode().then(setCode, (e) => say(String(e)))}>Show a code</button>}
+        </>
+      )}
+      {state.phones.length > 0 && <div className="label">Phones that may connect</div>}
+      {state.phones.map((p) => (
+        <div key={p.id} className="link-address"><span>{p.name}</span><small>since {new Date(p.paired * 1000).toLocaleDateString()}</small><button className="btn danger" onClick={() => attempt(api.linkForget(p.id))}>Remove</button></div>
+      ))}
+    </>
   )
 }

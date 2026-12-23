@@ -37,9 +37,9 @@ What Shannon tells by itself has an `event`, a `payload` and a `seq`, a number t
 | --- | --- | --- |
 | `focus` | `session` (or null), `background` | What the phone is showing. `betty-event`s are sent only for that session. With `background` true, only what a notification could be about is sent: `session`, `file`, and the swarm's messages, start and stop. An `id` isn't needed. |
 | `ping` | | Null: to see whether the connection still works |
-| `state` | | `seq`, `sessions`, `swarm` (a snapshot or null), `files`, `last_session`, `saved_swarm` |
+| `state` | | `seq`, `sessions`, `swarm` (a snapshot or null), `files`, `last_session`, `saved_swarm`, `settings` (`you`, `companion`, `palette` and `machines`, as set on the computer) |
 | `history` | `session` | `seq` and all of that session's `events` so far. Streamed words are joined, and each event has the time it came as `at`. A swarm's agent is `swarm:NAME`. |
-| `profiles` | `host` | Betty's profiles there |
+| `profiles` | `host` | Betty's profiles there, each with `up`: whether its model server answers. A computer that would ask for a password counts as out of reach, since nobody may be sitting at it |
 | `start_session` | `cwd`, `profile`, `mode`, `host` | The new session's id |
 | `send` | `session`, `message` | Passes on one of the messages an app sends Betty: a request, approval, answer, plan, command or cancel |
 | `stop_session` | `session` | |
