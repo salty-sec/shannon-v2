@@ -58,6 +58,11 @@ export function startLook() {
   chosen.on(dress)
   worn.on(dress)
   lessMotion.addEventListener('change', dress)
+  // From light to dark in one go: buttons that fade to their new colour would be dark on dark for a moment.
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    root.classList.add('turning')
+    setTimeout(() => root.classList.remove('turning'), 120)
+  })
   addGrain()
   // A finger doesn't hover: what it last touched would stay lit.
   if (matchMedia('(hover: none)').matches)

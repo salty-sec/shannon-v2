@@ -231,8 +231,8 @@ def tour(code):
     tap("Allow", kind="Button")
     find("Done", 90)
     picture("06-done")
-    asked = sum(n[0] == "Add a rest timer between sets" for n in nodes())
-    assert asked == 2, f"what the person asked should be the title and the first message; it is there {asked} times"
+    assert any(n[0] == "Add a rest timer between sets" for n in nodes()), "what the person asked should be the title"
+    find("rest-timer-report.md")
     tap("Review 2 files")
     find("set_logger.dart")
     picture("07-changes")

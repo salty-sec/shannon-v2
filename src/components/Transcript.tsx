@@ -50,6 +50,7 @@ export function about(name: string, a: any): string {
       return str(a.path) + (a.offset ? ` from line ${a.offset}` : '')
     case 'write':
     case 'edit':
+    case 'mcp__person__send_file':
       return str(a.path)
     case 'glob':
       return str(a.pattern)

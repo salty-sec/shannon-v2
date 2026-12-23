@@ -11,6 +11,7 @@ html { font-size: 16px; -webkit-text-size-adjust: none; }
 body { overscroll-behavior: none; }
 /* clip and not hidden: a hidden box can still be scrolled, by a field that wants to be seen above the keyboard. */
 .phone { background: var(--bg); overflow: clip; }
+.turning .phone, .turning .phone * { transition: none !important; }
 button { touch-action: manipulation; }
 .mono { font-family: var(--font-mono); }
 .good { color: var(--good); } .bad { color: var(--bad); }

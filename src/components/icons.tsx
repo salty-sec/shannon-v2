@@ -124,6 +124,7 @@ const TOOLS: Record<string, [(p: IconProps) => React.ReactElement, string]> = {
   board_assign: [IconList, 'Give a task'],
   board_task: [IconList, 'Task'],
   board_tasks: [IconList, 'Task list'],
+  mcp__person__send_file: [IconFile, 'Send you'],
 }
 /** A tool's icon and its name as people read it; another program's tools (MCP) as "tool · server". */
 export function toolFace(name: string): { Icon: (p: IconProps) => React.ReactElement; label: string } {
