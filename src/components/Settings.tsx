@@ -219,7 +219,7 @@ export function Settings() {
             {at === 'shortcuts' && <dl className="keys">{SHORTCUTS.map(([keys, what]) => <div key={what}><dt>{keys.map((k) => <kbd key={k}>{k}</kbd>)}</dt><dd>{what}</dd></div>)}</dl>}
             {at === 'about' && (
               <div className="about">
-                <Logo size={52} /><h2>Shannon</h2><p>Coding agents on your own computers and models. Open source, under the MIT licence.</p>
+                <Logo size={52} /><h2>Shannon</h2><p>Coding agents on your own computers and models. Open source, under the Apache 2.0 licence.</p>
                 <dl><div><dt>Shannon</dt><dd>{about?.version ?? '…'}</dd></div><div><dt>Betty, the engine</dt><dd>{about ? (about.betty_version ?? 'not found') : '…'}</dd></div><div><dt>Betty’s program</dt><dd><code>{about?.betty}</code></dd></div><div><dt>Settings are kept in</dt><dd><code>{about?.config}</code></dd></div></dl>
               </div>
             )}

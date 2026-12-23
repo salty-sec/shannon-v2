@@ -197,7 +197,7 @@ const Plan = memo(function Plan({ it, answers }: { it: Extract<Item, { kind: 'pl
       {!done && answers.plan && (
         <div className="ask-row">
           <button className="btn yes" onClick={() => answers.plan!(it.id, 'accept_edits')}>Go ahead</button>
-          <button className="btn" title="Each edit and command waits for you" onClick={() => answers.plan!(it.id, 'go')}>Go, but ask before changes</button>
+          <button className="btn" title="Each edit waits for you" onClick={() => answers.plan!(it.id, 'go')}>Go, but ask before changes</button>
           <input className="input" placeholder="Or say what to change" value={feedback} onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && feedback.trim() && answers.plan!(it.id, 'keep_planning', feedback.trim())} />
           <button className="btn" disabled={!feedback.trim()} onClick={() => answers.plan!(it.id, 'keep_planning', feedback.trim())}>Keep planning</button>
         </div>

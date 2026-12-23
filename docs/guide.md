@@ -1,0 +1,247 @@
+# Using Shannon
+
+This guide takes you from nothing to your first piece of work, and then through the rest of the app. The same text is in
+Shannon itself: press Ctrl+K and choose **Guide**.
+
+## How it fits together
+
+Three programs work together, and it helps to know which does what:
+
+- **A model server** runs the model: llama.cpp, Ollama, vLLM, Strata, Basalt or another. It turns text into more text,
+  and that is all it does.
+- **Betty** gives the model hands. It runs the model's commands, reads and edits files for it, keeps it in a sandbox, and
+  asks before anything that matters.
+- **Shannon** is the window. You see what Betty and the model are doing, answer their questions, and decide.
+
+All three can run on one computer. They can also be spread out: Shannon on your laptop, and Betty with a big model on
+the workstation under your desk.
+
+## Install Betty and Shannon
+
+You need Linux, [Rust](https://rustup.rs) 1.88 or newer, [Node.js](https://nodejs.org) 20 or newer, and `git`.
+
+**Betty** comes first, because Shannon can't do anything without it:
+
+```sh
+git clone https://github.com/salty-sec/betty.git
+cd betty
+cargo install --path crates/betty --locked
+```
+
+This puts a program called `betty` in `~/.cargo/bin`, where Shannon finds it.
+[Betty's own page](https://github.com/salty-sec/betty#quick-start) says more, and what to do when a step fails.
+
+**Shannon** also needs a few system libraries. On Debian and Ubuntu:
+
+```sh
+sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev \
+    libssl-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+Then build it and install the package that comes out:
+
+```sh
+git clone https://github.com/salty-sec/shannon-v2.git
+cd shannon-v2
+npm install
+npm run tauri build -- --bundles deb
+sudo apt install ./src-tauri/target/release/bundle/deb/Shannon_0.1.0_amd64.deb
+```
+
+The build takes some minutes the first time. Shannon is then in your applications menu.
+[BUILDING.md](../BUILDING.md) has the libraries for Fedora and Arch, and other ways to run it.
+
+## Give it a model
+
+Start a model server on this computer. With llama.cpp, for example:
+
+```sh
+llama-server -m your-model.gguf --ctx-size 32768 --port 8080
+```
+
+Within half a minute its name shows up on Shannon's home screen, marked **running**. Betty knows the usual addresses of
+the common engines, so nothing has to be set up. Several engines use the same address by default, which is why you may
+see more than one name for the same server; pick the one that says what you started.
+
+Which model? One that was trained to use tools, with room for at least 32,000 tokens of context.
+[Betty's engine guide](https://github.com/salty-sec/betty/blob/main/docs/engines.md) has the exact commands for each
+engine, and advice on choosing a model for your computer.
+
+**Give your model its own name.** Sooner or later you'll want Shannon to know how big your model's context really is,
+and to start its server for you. Put a small file in `~/.config/betty/profiles/`, for example `my-model.toml`:
+
+```toml
+name = "My model"
+api = "chat"
+base_url = "http://127.0.0.1:8080/v1"
+context = 65536
+
+[server]
+health = "/health"
+start = "llama-server -m ~/models/my-model.gguf --ctx-size 65536 --port 8080"
+```
+
+It appears on the home screen with a **Start** button. [Model servers](servers.md) explains the rest.
+
+## Your first conversation
+
+![Home: a message box, with the computer, folder, model and permissions under it, and your computers below](images/home.webp)
+
+On the home screen, type what you want done. Under the message box you choose:
+
+| | |
+| --- | --- |
+| **The computer** | Where the work happens: this one, or another you have added. |
+| **The folder** | The project to work in. The model can read elsewhere, but its commands can only write here. |
+| **The model** | Any that Betty knows on that computer. |
+| **What it may do** | How much it may do without asking you (see [Deciding what it may do](#deciding-what-it-may-do)). |
+| **How hard it thinks** | Only for models with levels of effort. |
+
+Press Enter, and the conversation opens. The model's words appear as it writes them, and each thing it does gets a line:
+the command it ran and what came out, the file it read, the edit it made with the old and new text. Click a line to open
+it.
+
+You don't have to wait for it to finish. Type while it works, and your message goes along when its turn ends. **Esc** or
+the stop button ends the turn at once.
+
+Good things to try first are the four buttons under the message box, such as **Explain this project**. For that one
+the model only has to look.
+
+## Deciding what it may do
+
+![A conversation that waits: the model wants to change a line, and Shannon shows the change with Allow and Deny](images/ask.webp)
+
+By default the model has to ask before it changes a file, and you see the change first:
+
+- **Allow** lets this one through.
+- **Allow from now on** also allows others like it, for the rest of this conversation. Point at the button to read exactly
+  what that covers.
+- **Deny** stops it. If you write why, or what to do instead, the model reads that and tries another way.
+
+The button under the message box says how much it may do without asking. You can change it at any time:
+
+| | |
+| --- | --- |
+| **Ask before changes** | Each change to a file waits for you. Commands run by themselves, boxed in by the sandbox. Start here. |
+| **Accept edits** | Edits inside the project go ahead as well. |
+| **Plan first** | It reads and thinks, then shows you a plan. Nothing changes until you press **Go ahead**. |
+| **Full access** | No questions, and no sandbox. Only for work where nothing can go wrong. |
+
+Commands don't ask, because they run in Betty's sandbox: they can write only in the project's folder and the temporary
+folder, and have no network. Where the sandbox can't work, and for a command that has to run outside it, Betty asks you
+first. [Betty's page about it](https://github.com/salty-sec/betty/blob/main/docs/permissions-and-sandbox.md) says exactly
+what is protected, and how to be asked about every command anyway.
+
+Changed your mind afterwards? **Undo the last request**, under the **…** button at the top, takes back your last message
+and puts the files that Betty's tools changed back as they were. What a command changed stays changed.
+
+## The side panel
+
+![A finished conversation, with the page the model built showing in the preview beside it](images/done.webp)
+
+Ctrl+\ shows and hides the panel beside the conversation. It has four pages:
+
+- **Tasks**: the model's own to-do list, with what it is on and what is done.
+- **Context**: how full the model's memory is, and what fills it. When it gets full, Betty replaces the older part with a
+  summary by itself. **Compact now** does that early.
+- **Changes**: every file it changed, with the differences.
+- **Preview**: the web page it is building, live, also when it is built on another computer. You can type the address of
+  a server you run, such as `localhost:3000`.
+
+## More computers
+
+Shannon can work on any Linux computer that you reach over SSH.
+
+1. Install Betty there, as above. Shannon itself isn't needed on it.
+2. In Shannon, open **Settings**, then **Computers and models**.
+3. Type a name for it and where it is, such as `you@workstation`, and press **Add**. A name from your `~/.ssh/config`
+   works too.
+
+If the computer asks for a password, your desktop's own password window asks you for it, once. Shannon never sees or
+keeps it. With an SSH key you won't be asked at all.
+
+The computer then shows up on the home screen with its models. Pick it under the message box, and the work happens
+there: its files, its commands, its model. The conversations you had there are in the sidebar with the others.
+
+## A team of agents
+
+![A swarm at work: three agents at the top, their shared task list, the files they handed over, and the message board](images/swarm.webp)
+
+For bigger work, open **Swarm** in the sidebar. You put a team together, each agent with a name, a computer and a model.
+One of them is the coordinator. It takes your task, splits it up, hands out the parts and checks what comes back. You
+watch them talk on a message board, and can write to any of them.
+
+It works best when every agent has a model of its own, on its own computer. Agents that share one model server usually
+have to take turns.
+
+Agents in a swarm don't stop to ask you before they edit or run something. The sandbox still holds each one to its own
+folder. [Swarms](swarm.md) explains everything, including what happens when a computer or a model goes down in the
+middle.
+
+## Talking instead of typing
+
+Press the microphone in a message box, or Ctrl+M, and talk. Press Ctrl+M again, and what you said is written where your
+cursor is; nothing is sent until you send it. It needs a speech-to-text server of yours, so your voice stays at home too.
+[Voice input](voice.md) says how to set one up.
+
+## On your phone
+
+There is an Android app that shows what your agents are doing, and lets you answer them from the sofa, or from anywhere
+through your own VPN. It is off until you turn it on. [Shannon on your phone](phone.md) explains how it connects, how to
+install it and how it is kept safe.
+
+## Making it yours
+
+![Six looks: Aurora, Cyberpunk and Dusk in dark, Aurora, Signal and Slate in light, each with a different companion](images/looks.webp)
+
+**Settings, Appearance** has five palettes, each with a dark and a light side. There you also choose how much of your
+desktop shows through the glass, the size of the text, and whether things move. The six companions live there too: one
+sits above the message box and shows whether the model is working or needs you.
+
+Tell Shannon your name in **You and your voice**, and the models will use it.
+
+## Shortcuts
+
+| Press | To |
+| --- | --- |
+| Ctrl+K | Find a conversation or do almost anything by name |
+| Ctrl+N | Start a new conversation |
+| Ctrl+1 to Ctrl+9 | Go to an open conversation |
+| Ctrl+0 | Go to the swarm |
+| Ctrl+B | Show or hide the sidebar |
+| Ctrl+\ | Show or hide the side panel |
+| Ctrl+M | Talk instead of typing, and again when you're done |
+| Ctrl+, | Open the settings |
+| Esc | Stop the model |
+| Shift+Enter | Start a new line |
+| / | Use one of Betty's commands, at the start of a message |
+
+## Where things are kept
+
+Everything stays on your computers. Shannon sends nothing to us or to anybody else; there is no account and nothing is
+counted.
+
+| What | Where |
+| --- | --- |
+| Shannon's settings and your team | `~/.config/shannon-v2/` |
+| Your models | `~/.config/betty/profiles/`, on the computer that uses them |
+| Conversations | With Betty, on the computer where they took place |
+
+## When something doesn't work
+
+- **"Shannon can't find Betty here."** Betty isn't installed on that computer, or it is somewhere unusual. Shannon looks
+  on the `PATH`, in `~/.local/bin` and in `~/.cargo/bin`. For this computer, `SHANNON_BETTY=/path/to/betty` names
+  another place.
+- **"No model yet"**, though one is running. Does it listen on the address Betty expects? `betty profiles` lists them.
+  With another port or address, write a profile as shown in [Give it a model](#give-it-a-model).
+- **The model answers, but never does anything.** It may not know how to use tools, or its server wasn't told to pass
+  them on. `betty check -p YOUR-PROFILE` tests that and says what is missing.
+- **It asks before every command.** Then the sandbox can't work on that computer. `betty sandbox` says why. On Ubuntu 24.04
+  and later it is a system setting, and [Betty's build guide](https://github.com/salty-sec/betty/blob/main/BUILDING.md#step-7-check-the-sandbox)
+  says which one.
+- **A model server crashed or won't start.** [Model servers](servers.md#if-it-doesnt-work) has the usual reasons.
+- **The window's background isn't see-through.** That needs a desktop that can blur what is behind a window. KDE Plasma
+  can. Elsewhere Shannon keeps the background nearly solid, so that text stays easy to read.
+
+Still stuck? [Open an issue](https://github.com/salty-sec/shannon-v2/issues) and say what you did, what you expected and
+what happened. Look through what you paste for names and addresses first.

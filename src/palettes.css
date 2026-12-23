@@ -1,11 +1,11 @@
-/* Shannon v2. The palettes and the glass come from the first Shannon (MIT): in every palette one colour is the
+/* Shannon v2. The palettes and the glass come from the first Shannon: in every palette one colour is the
    signal you follow (the model at work, what's selected) and one is what needs you (an approval, a question). */
 
 /* ── Palettes ───────────────────────────────────────────────────────────────
    Each has the same steps of lightness, from the window's ground to its text, in its own hues; Settings › Appearance
    picks one (data-palette on the root), and the theme (dark or light) picks its half. glow-1..3 are the lights
-   behind the glass. A swatch in Settings (data-swatch) wears a palette's colours inside any other. dev/palettes.py
-   made them and checked their contrast. */
+   behind the glass. A swatch in Settings (data-swatch) wears a palette's colours inside any other. A script made
+   them and checked their contrast. */
 :root { color-scheme: dark; }
 :root, [data-swatch='signal'] {
   /* Signal: graphite, cyan to follow, amber for what needs you. */

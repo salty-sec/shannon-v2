@@ -14,8 +14,8 @@ import { Choice, ago, go, type Option } from './parts'
 import type { Known } from './useHome'
 
 export const MODES: Option[] = [
-  ['default', 'Ask before changes', 'Each edit and command waits for you'],
-  ['accept_edits', 'Accept edits', 'Edits in the project go ahead; commands still ask'],
+  ['default', 'Ask before changes', 'Each edit waits for you; commands run in the sandbox, or ask'],
+  ['accept_edits', 'Accept edits', 'Edits in the project go ahead as well'],
   ['plan', 'Plan first', 'It reads and plans, and changes nothing until you agree'],
   ['full_access', 'Full access', 'No questions, and no sandbox'],
 ]

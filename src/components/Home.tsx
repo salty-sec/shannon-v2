@@ -4,10 +4,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { open as browse } from '@tauri-apps/plugin-dialog'
 import { api, type SwarmConfig } from '../api'
 import { basename, shortPath } from '../format'
-import { look, pick, profileHint, useMachines, worthShowing } from '../machines'
+import { lacksBetty, look, pick, profileHint, useMachines, worthShowing } from '../machines'
 import { serverKey } from '../servers'
 import { settings } from '../settings'
-import { openSettings, say } from '../ui'
+import { openGuide, openSettings, say } from '../ui'
 import { Composer, type Picture } from './Composer'
 import { Buddy } from './Crew'
 import { IconApprove, IconChevron, IconComputer, IconFolder, IconGauge, IconPlus, IconSpark, IconSwarm } from './icons'
@@ -16,8 +16,8 @@ import { NotRunning, ServerSwitch, ServerTrouble } from './Servers'
 import type { SwarmView } from '../team'
 
 export const MODES: [string, string, string][] = [
-  ['default', 'Ask before changes', 'Each edit and command waits for you'],
-  ['accept_edits', 'Accept edits', 'Edits in the project go ahead; commands still ask'],
+  ['default', 'Ask before changes', 'Each edit waits for you; commands run in the sandbox, or ask'],
+  ['accept_edits', 'Accept edits', 'Edits in the project go ahead as well'],
   ['plan', 'Plan first', 'It reads and plans, and changes nothing until you agree'],
   ['full_access', 'Full access', 'No questions, and no sandbox'],
 ]
@@ -81,7 +81,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
     } }]),
     { label: 'Type a path…', onSelect: () => setTyping(true) },
   ]
-  const why = here?.state === 'away' ? `${conf.machines.find((m) => m.host === host)?.name ?? host} can’t be reached` : here?.state === 'signed-out' ? 'That computer needs you to sign in (below)' : ''
+  const why = lacksBetty(here) ? `Betty isn’t installed on ${host ? 'that' : 'this'} computer yet (below)` : here?.state === 'away' ? `${conf.machines.find((m) => m.host === host)?.name ?? host} can’t be reached` : here?.state === 'signed-out' ? 'That computer needs you to sign in (below)' : ''
 
   return (
     <main className="main pane home">
@@ -171,9 +171,10 @@ function MachineCard({ name, host, status }: { name: string; host: string; statu
         </div>
       ))}
       {state === 'up' && servers.map((p) => <ServerTrouble key={p.name} host={host} p={p} />)}
-      {state === 'up' && !profiles.length && <p>Betty has no model profiles of yours here yet.</p>}
+      {state === 'up' && !profiles.length && <p>No model yet. Start a model server on this computer, and it shows up here. <button className="link" onClick={() => openGuide('guide', 'Give it a model')}>How to do that</button></p>}
       {state === 'checking' && <p>Looking…</p>}
-      {(state === 'away' || state === 'signed-out') && (
+      {lacksBetty(status) && <p>Shannon can’t find Betty here, the program that runs its agents. <button className="link" onClick={() => openGuide('guide', 'Install Betty and Shannon')}>How to install it</button>, then <button className="link" onClick={() => void look(host, true)}>look again</button></p>}
+      {(state === 'away' || state === 'signed-out') && !lacksBetty(status) && (
         <p title={status?.error}>
           {state === 'away' ? 'Can’t be reached. Is it awake?' : 'Needs your password.'}{' '}
           <button className="link" onClick={() => void look(host, true)}>{state === 'away' ? 'Try again' : 'Sign in'}</button>

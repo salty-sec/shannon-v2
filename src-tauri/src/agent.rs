@@ -57,7 +57,8 @@ pub fn state_dir() -> PathBuf {
         .join("shannon-v2")
 }
 
-/// The `betty` program on this computer: `$SHANNON_BETTY`, else `betty` on the PATH, else `~/.local/bin/betty`.
+/// The `betty` program on this computer: `$SHANNON_BETTY`, else `betty` on the PATH, else the one in `~/.local/bin` or
+/// `~/.cargo/bin`, where `cargo install` puts it. An app started from the desktop's menu often lacks those on its PATH.
 pub fn local_betty() -> String {
     if let Ok(p) = std::env::var("SHANNON_BETTY") {
         return p;
@@ -70,8 +71,16 @@ pub fn local_betty() -> String {
         return found.display().to_string();
     }
     dirs::home_dir()
-        .map(|h| h.join(".local/bin/betty").display().to_string())
-        .unwrap_or_else(|| "betty".into())
+        .and_then(|h| usual_betty(&h))
+        .map_or_else(|| "betty".into(), |p| p.display().to_string())
+}
+
+/// Betty in one of the folders of `home` where it is usually installed.
+fn usual_betty(home: &std::path::Path) -> Option<PathBuf> {
+    [".local/bin/betty", ".cargo/bin/betty"]
+        .map(|p| home.join(p))
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 /// Quote one word for a POSIX shell.
@@ -341,5 +350,24 @@ impl Agent {
                 let _ = c.wait().await;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn betty_is_found_where_cargo_installs_it() {
+        let home = std::env::temp_dir().join(format!("shannon-home-{}", uuid::Uuid::new_v4()));
+        assert_eq!(usual_betty(&home), None);
+        for dir in [".cargo/bin", ".local/bin"] {
+            let betty = home.join(dir).join("betty");
+            std::fs::create_dir_all(betty.parent().unwrap()).unwrap();
+            std::fs::write(&betty, "").unwrap();
+            // The one in ~/.local/bin wins when both are there, as it always has.
+            assert_eq!(usual_betty(&home), Some(betty));
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }
