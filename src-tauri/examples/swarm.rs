@@ -114,7 +114,7 @@ fn main() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
-        swarm.post(&coordinator, task);
+        swarm.post(&coordinator, task).expect("give it the task");
         while !*done.lock().unwrap() && t0.elapsed().as_secs_f64() < minutes * 60.0 {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }

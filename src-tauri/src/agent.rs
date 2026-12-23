@@ -1,11 +1,12 @@
 //! Running Betty: one `betty ask --jsonl` process, on this computer or on another one over SSH, that Shannon talks to
 //! in JSON lines (requests, approvals and answers in; events out).
 //!
-//! On another computer, Betty runs through `ssh`, which carries the JSON lines both ways. Shannon keeps one SSH
-//! connection per computer open (a control socket under its state folder), so a password is asked for once, by the
-//! desktop's password prompt (`SSH_ASKPASS`), and not again for every agent. A swarm's board is reached from the other
+//! On another computer, Betty runs through `ssh`, which carries the JSON lines both ways, over the one connection per
+//! computer that Shannon keeps open (see `ssh`), so a password is asked for once and not again for every agent. A swarm's
+//! board is reached from the other
 //! computer through a port forwarded back over the same connection, so nothing is opened to the network.
 
+use crate::ssh;
 use serde_json::Value;
 use std::{path::PathBuf, process::Stdio, sync::Arc};
 use tokio::{
@@ -84,52 +85,46 @@ pub fn sh_quote(word: &str) -> String {
     }
 }
 
-/// The ssh command, sharing one connection per computer (the destination is added by the caller).
-pub fn ssh(_host: &str) -> Command {
-    let sockets = state_dir().join("ssh");
-    let _ = std::fs::create_dir_all(&sockets);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o700));
-    }
-    let mut cmd = Command::new("ssh");
-    cmd.args([
-        "-o",
-        "ControlMaster=auto",
-        "-o",
-        &format!("ControlPath={}/%C", sockets.display()),
-        "-o",
-        "ControlPersist=600",
-        "-o",
-        "ServerAliveInterval=30",
-        "-o",
-        "ConnectTimeout=15",
-    ]);
-    // A password, if one is needed, comes from the desktop's prompt: there is no terminal to type it in.
-    let askpass = std::env::var("SSH_ASKPASS").ok().or_else(|| {
-        [
-            "/usr/bin/ksshaskpass",
-            "/usr/lib/ssh/x11-ssh-askpass",
-            "/usr/bin/ssh-askpass",
-            "/usr/lib/openssh/gnome-ssh-askpass",
-        ]
-        .into_iter()
-        .find(|p| std::path::Path::new(p).exists())
-        .map(String::from)
-    });
-    if let Some(a) = askpass {
-        cmd.env("SSH_ASKPASS", a)
-            .env("SSH_ASKPASS_REQUIRE", "prefer");
-    }
-    cmd
-}
-
 /// Run a short command on `host` (or here), returning what it printed. `input` goes to its standard input.
 pub async fn run(host: Option<&str>, script: &str, input: Option<&str>) -> Result<String, String> {
+    run_bytes(host, script, input)
+        .await
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The same, for output that may not be text.
+pub async fn run_bytes(
+    host: Option<&str>,
+    script: &str,
+    input: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    run_for(
+        host,
+        script,
+        input.map(str::as_bytes),
+        std::time::Duration::from_secs(90),
+        false,
+    )
+    .await
+}
+
+/// The same, without ever asking for a password (see `ssh::command`).
+pub async fn run_quiet(host: Option<&str>, script: &str) -> Result<Vec<u8>, String> {
+    run_for(host, script, None, std::time::Duration::from_secs(60), true).await
+}
+
+/// The same, allowed to take up to `limit`.
+pub async fn run_for(
+    host: Option<&str>,
+    script: &str,
+    input: Option<&[u8]>,
+    limit: std::time::Duration,
+    quiet: bool,
+) -> Result<Vec<u8>, String> {
     let mut cmd = match host {
         Some(h) => {
-            let mut c = ssh(h);
+            ssh::connect(h, quiet).await?;
+            let mut c = ssh::command(h, quiet);
             c.arg(h).arg("--").arg(script);
             c
         }
@@ -145,28 +140,46 @@ pub async fn run(host: Option<&str>, script: &str, input: Option<&str>) -> Resul
         Stdio::null()
     })
     .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| {
         format!(
             "couldn't start {}: {e}",
             if host.is_some() { "ssh" } else { "sh" }
         )
     })?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin
-            .write_all(text.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let out = tokio::time::timeout(std::time::Duration::from_secs(90), child.wait_with_output())
+    let stdin = child.stdin.take();
+    let whole = async {
+        // Writing and reading go on together: a program that answers before it has read everything would otherwise
+        // wait for us while we wait for it. One that stops reading says why itself.
+        let send = async {
+            if let (Some(bytes), Some(mut stdin)) = (input, stdin) {
+                let _ = stdin.write_all(bytes).await;
+                let _ = stdin.shutdown().await;
+            }
+        };
+        tokio::join!(send, child.wait_with_output()).1
+    };
+    let out = tokio::time::timeout(limit, whole)
         .await
-        .map_err(|_| "it took more than 90 seconds".to_string())?
+        .map_err(|_| format!("it took more than {} seconds", limit.as_secs()))?
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(out.stdout)
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(err.trim().lines().last().unwrap_or("it failed").to_string())
+        // What went wrong is usually on standard error, but a script that joins the two has it with its output.
+        let text = if out.stderr.trim_ascii().is_empty() {
+            out.stdout
+        } else {
+            out.stderr
+        };
+        let text = String::from_utf8_lossy(&text);
+        Err(text
+            .trim()
+            .lines()
+            .last()
+            .unwrap_or("it failed")
+            .to_string())
     }
 }
 
@@ -174,13 +187,41 @@ pub async fn run(host: Option<&str>, script: &str, input: Option<&str>) -> Resul
 /// lacks them), so `betty` is found where it's usually installed.
 const REMOTE_PATH: &str = r#"export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH";"#;
 
+/// How a shell on `host` (or here) starts Betty.
+pub fn betty_on(host: Option<&str>) -> String {
+    match host {
+        Some(_) => format!("{REMOTE_PATH} betty"),
+        None => sh_quote(&local_betty()),
+    }
+}
+
+/// A folder on another computer, for its shell: `~/` stands for the home folder there.
+pub fn remote_dir(dir: &str) -> String {
+    match dir.strip_prefix("~/") {
+        Some(rest) => format!("\"$HOME\"/{}", sh_quote(rest)),
+        None if dir == "~" => "\"$HOME\"".into(),
+        None => sh_quote(dir),
+    }
+}
+
+/// A folder on this computer: `~/` stands for the home folder.
+pub fn local_dir(dir: &str) -> PathBuf {
+    match (dir.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(h)) => h.join(rest),
+        (None, Some(h)) if dir == "~" => h,
+        _ => PathBuf::from(dir),
+    }
+}
+
 /// Betty's profiles on `host` (or here), as `betty profiles --json` lists them.
-pub async fn profiles(host: Option<&str>) -> Result<Value, String> {
-    let script = match host {
-        Some(_) => format!("{REMOTE_PATH} betty profiles --json"),
-        None => format!("{} profiles --json", sh_quote(&local_betty())),
-    };
-    let text = run(host, &script, None).await?;
+pub async fn profiles(host: Option<&str>, quiet: bool) -> Result<Value, String> {
+    let script = format!("{} profiles --json", betty_on(host));
+    let text = if quiet {
+        run_quiet(host, &script).await
+    } else {
+        run_bytes(host, &script, None).await
+    }?;
+    let text = String::from_utf8_lossy(&text);
     serde_json::from_str(text.trim()).map_err(|_| {
         "this Betty doesn't list its profiles as JSON; it needs to be newer (betty profiles --json)".to_string()
     })
@@ -188,7 +229,10 @@ pub async fn profiles(host: Option<&str>) -> Result<Value, String> {
 
 impl Agent {
     /// Start Betty. Everything it says goes to `out`, ending with `Output::Exited`.
-    pub fn start(launch: &Launch, out: mpsc::UnboundedSender<Output>) -> Result<Agent, String> {
+    pub async fn start(
+        launch: &Launch,
+        out: mpsc::UnboundedSender<Output>,
+    ) -> Result<Agent, String> {
         let mut words = vec![
             "ask".to_string(),
             "--jsonl".into(),
@@ -198,10 +242,7 @@ impl Agent {
         words.extend(launch.args.iter().cloned());
         let mut cmd = match &launch.host {
             None => {
-                let cwd = match (launch.cwd.strip_prefix("~/"), dirs::home_dir()) {
-                    (Some(rest), Some(h)) => h.join(rest),
-                    _ => PathBuf::from(&launch.cwd),
-                };
+                let cwd = local_dir(&launch.cwd);
                 if !cwd.is_dir() {
                     return Err(format!("{} isn't a folder on this computer", cwd.display()));
                 }
@@ -210,7 +251,8 @@ impl Agent {
                 c
             }
             Some(host) => {
-                let mut c = ssh(host);
+                ssh::connect(host, false).await?;
+                let mut c = ssh::command(host, false);
                 if let Some(p) = launch.forward_port {
                     c.args([
                         "-R",
@@ -219,11 +261,7 @@ impl Agent {
                         "ExitOnForwardFailure=no",
                     ]);
                 }
-                let dir = match launch.cwd.strip_prefix("~/") {
-                    Some(rest) => format!("\"$HOME\"/{}", sh_quote(rest)),
-                    None if launch.cwd == "~" => "\"$HOME\"".into(),
-                    None => sh_quote(&launch.cwd),
-                };
+                let dir = remote_dir(&launch.cwd);
                 let line = format!(
                     "{REMOTE_PATH} cd {} && exec betty {}",
                     dir,

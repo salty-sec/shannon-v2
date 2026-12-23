@@ -1,282 +1,309 @@
-// A conversation's items: the person's requests, the model's words and thinking, its tool calls (with diffs for
-// edits, and the checks' notes), and the cards that wait for the person: approvals, questions and plans.
-import { useEffect, useRef, useState } from 'react'
+// A conversation's items: the person's requests, the model's words and thinking, its tool calls (a run of them sits
+// together as steps, with diffs for edits and the checks' notes), and the cards that wait for the person: approvals,
+// questions and plans. The model's to-do list isn't here: it has a place of its own (Tasks.tsx).
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api } from '../api'
+import { collapse, lineDiff } from '../diff'
+import { useFollow } from '../follow'
+import { duration, plural, shortPath } from '../format'
+import { highlight, renderMarkdown } from '../markdown'
+import { settings } from '../settings'
 import type { Conversation, Item } from '../state'
-import { Markdown } from './Markdown'
+import { saying } from '../ui'
+import { IconCheck, IconChevron, IconX, toolFace } from './icons'
 
 export interface Answers {
   approve?: (id: string, answer: 'once' | 'session' | 'no', reason?: string) => void
   answer?: (id: string, text: string | string[]) => void
   plan?: (id: string, answer: 'go' | 'accept_edits' | 'keep_planning', feedback?: string) => void
 }
+type ToolItem = Extract<Item, { kind: 'tool' }>
+
+export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+  const html = useMemo(() => renderMarkdown(text), [text])
+  return (
+    <div className={`md${streaming ? ' streaming' : ''}`} dangerouslySetInnerHTML={{ __html: html }}
+      onClick={(e) => {
+        const t = e.target as HTMLElement
+        const link = t.closest('a')
+        if (link) {
+          e.preventDefault()
+          void saying(api.openLink(link.href))
+        } else if (t.closest('.code-copy')) {
+          void navigator.clipboard.writeText(t.closest('.code')?.querySelector('pre')?.textContent ?? '')
+          t.textContent = 'Copied'
+          setTimeout(() => (t.textContent = 'Copy'), 1500)
+        }
+      }} />
+  )
+})
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v))
 
 /** What a tool call is about, in one line. */
 function about(name: string, a: any): string {
   if (!a || typeof a !== 'object') return str(a)
-  const tool = name.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, '')
-  switch (tool) {
+  switch (name.replace(/^mcp__board__/, '')) {
     case 'bash':
-      return a.command ?? ''
+      return str(a.command)
     case 'read':
-      return a.path + (a.offset ? ` from line ${a.offset}` : '')
+      return str(a.path) + (a.offset ? ` from line ${a.offset}` : '')
     case 'write':
-      return `${a.path} (${String(a.content ?? '').split('\n').length} lines)`
     case 'edit':
-      return a.path ?? ''
+      return str(a.path)
     case 'glob':
-      return a.pattern ?? ''
+      return str(a.pattern)
     case 'grep':
-      return `${a.pattern ?? ''}${a.path ? `  in ${a.path}` : ''}`
-    case 'todo':
-      return `${(a.items ?? []).length} items`
+      return str(a.pattern) + (a.path ? ` in ${a.path}` : '')
     case 'python':
-      return String(a.code ?? '').split('\n')[0]
+      return str(a.code).split('\n')[0]
     case 'board_post':
-      return `to ${a.to}: ${String(a.text ?? '').split('\n')[0]}`
+      return `to ${a.to}: ${str(a.text).split('\n')[0]}`
+    case 'board_assign':
+      return `${a.title} → ${a.to}`
+    case 'board_task':
+      return `${a.id} ${a.status}${a.note ? `: ${str(a.note).split('\n')[0]}` : ''}`
     case 'board_put_file':
+      return str(a.name || a.path)
     case 'board_get_file':
-      return a.name ?? ''
+      return str(a.name) + (a.save_as ? ` into ${a.save_as}` : '')
     case 'board_watch':
-      return a.agent ?? ''
-    default:
-      return JSON.stringify(a)
+      return str(a.agent)
+    default: {
+      const values = Object.values(a)
+      return values.length === 1 ? str(values[0]) : values.length ? JSON.stringify(a) : ''
+    }
   }
 }
 
-function Diff({ a }: { a: any }) {
-  const del = String(a.old_text ?? '').split('\n')
-  const add = String(a.new_text ?? '').split('\n')
+export function Diff({ before, after }: { before: string; after: string }) {
+  const lines = useMemo(() => collapse(lineDiff(before, after)), [before, after])
   return (
     <div className="diff">
-      {del.map((l, i) => (
-        <div key={'d' + i} className="del">
-          - {l}
-        </div>
-      ))}
-      {add.map((l, i) => (
-        <div key={'a' + i} className="add">
-          + {l}
-        </div>
-      ))}
+      {lines.map((l, i) =>
+        l.kind === 'gap' ? (
+          <div key={i} className="gap">{plural(l.count, 'line')} the same</div>
+        ) : (
+          <div key={i} className={l.kind}>
+            <span>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
+            {l.mark ? <>{l.text.slice(0, l.mark[0])}<mark>{l.text.slice(...l.mark)}</mark>{l.text.slice(l.mark[1])}</> : l.text}
+          </div>
+        ),
+      )}
     </div>
   )
 }
 
-function Tool({ it, answers }: { it: Extract<Item, { kind: 'tool' }>; answers: Answers }) {
+export function countLines(before: string, after: string): [number, number] {
+  let added = 0
+  let removed = 0
+  for (const l of before ? lineDiff(before, after) : after.split('\n').map((text) => ({ kind: 'add', text }))) {
+    if (l.kind === 'add') added++
+    else if (l.kind === 'del') removed++
+  }
+  return [added, removed]
+}
+
+const Tool = memo(function Tool({ it, cwd, answers }: { it: ToolItem; cwd?: string; answers: Answers }) {
+  const edit = it.name === 'edit' && it.args && typeof it.args === 'object'
+  const write = it.name === 'write' && it.args && typeof it.args === 'object'
+  const waiting = it.status === 'waiting'
   // An edit's diff is the thing worth seeing, so it starts open; other calls start folded.
-  const [open, setOpen] = useState(/(^|_)edit$/.test(it.name))
+  const [open, setOpen] = useState(edit)
   const [reason, setReason] = useState('')
-  const tool = it.name.replace(/^mcp__/, '').replace('__', ' · ')
+  const { Icon, label } = toolFace(it.name)
   const [output, ...notes] = (it.output ?? '').split('[note from a hook]')
+  const count = useMemo(() => (edit ? countLines(str(it.args.old_text), str(it.args.new_text)) : write ? countLines('', str(it.args.content)) : null), [edit, write, it.args])
   const ap = it.approval
-  const isEdit = /(^|_)edit$/.test(it.name) && it.args && typeof it.args === 'object'
-  const isWrite = /(^|_)write$/.test(it.name) && it.args && typeof it.args === 'object'
+  const shown = open || waiting
   return (
-    <div className={`card tool ${it.status}`}>
-      <div className="head" onClick={() => setOpen(!open)}>
-        {it.status === 'running' ? <span className="spin" /> : <span className={'dot ' + (it.status === 'failed' ? 'error' : it.status === 'waiting' ? 'stalled' : 'idle')} />}
-        <span className="name">{tool}</span>
-        <span className="what">{about(it.name, it.args)}</span>
-        <span className="state">{it.status === 'waiting' ? 'needs you' : it.ms != null ? `${it.ms < 1000 ? it.ms + ' ms' : (it.ms / 1000).toFixed(1) + ' s'}` : ''}</span>
-      </div>
-      {(open || it.status === 'waiting') && isEdit && <Diff a={it.args} />}
-      {(open || it.status === 'waiting') && isWrite && <pre className="out">{String(it.args.content ?? '').split('\n').slice(0, 80).join('\n')}</pre>}
-      {open && !isEdit && !isWrite && it.args && typeof it.args === 'object' && Object.keys(it.args).length > 1 && <pre className="out">{JSON.stringify(it.args, null, 2)}</pre>}
-      {open && output.trim() && <pre className="out">{output.trim()}</pre>}
-      {notes.map((n, i) => (
-        <div key={i} className="check-note">
-          {n.trim()}
+    <div className={`tool ${it.status}${shown ? ' open' : ''}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={shown}>
+        <span className="tool-icon">{it.status === 'running' ? <i className="spin" /> : it.status === 'failed' ? <IconX size={14} /> : <Icon size={14} />}</span>
+        <b>{label}</b>
+        <span className="tool-what">{shortPath(about(it.name, it.args), cwd)}</span>
+        {count && it.status !== 'failed' && <span className="counts"><ins>+{count[0]}</ins>{count[1] > 0 && <del>−{count[1]}</del>}</span>}
+        {it.status === 'failed' && <span className="tool-state bad">failed</span>}
+        {waiting && <span className="tool-state needs">needs you</span>}
+        {it.ms != null && it.ms >= 1000 && <span className="tool-state">{duration(it.ms)}</span>}
+        <IconChevron size={12} className="chev" />
+      </button>
+      {shown && (
+        <div className="tool-body">
+          {edit && <Diff before={str(it.args.old_text)} after={str(it.args.new_text)} />}
+          {write && <pre className="out" dangerouslySetInnerHTML={{ __html: highlight(str(it.args.content).split('\n').slice(0, 200).join('\n'), str(it.args.path)) }} />}
+          {!edit && !write && it.name === 'bash' && <pre className="out cmd">$ {str(it.args?.command)}</pre>}
+          {!edit && !write && it.name === 'python' && <pre className="out" dangerouslySetInnerHTML={{ __html: highlight(str(it.args?.code), 'x.py') }} />}
+          {!edit && !write && it.name !== 'bash' && it.name !== 'python' && it.args && typeof it.args === 'object' && Object.keys(it.args).length > 1 && (
+            <pre className="out">{Object.entries(it.args).map(([k, v]) => `${k}: ${str(v)}`).join('\n')}</pre>
+          )}
+          {output.trim() && !(edit || (write && it.status === 'done')) && <pre className={`out${it.status === 'failed' ? ' bad' : ''}`}>{output.trim()}</pre>}
+          {(edit || write) && it.status === 'failed' && <pre className="out bad">{output.trim()}</pre>}
         </div>
-      ))}
+      )}
+      {notes.map((n, i) => <div key={i} className="check-note">{n.trim()}</div>)}
       {ap && !ap.decided && answers.approve && (
-        <div className="ask" style={{ borderRadius: 0, border: 0, borderTop: '1px solid var(--signal-line)' }}>
-          <div className="label">Allow this?</div>
-          <div>{ap.summary}</div>
-          {ap.why && <div className="hint">Asking because {ap.why}.</div>}
-          <div className="row">
-            <button className="btn signal small" onClick={() => answers.approve!(it.id, 'once')}>
-              Allow
-            </button>
-            {ap.session && (
-              <button className="btn small" title={ap.session} onClick={() => answers.approve!(it.id, 'session')}>
-                Allow for this session
-              </button>
-            )}
-            <input className="input" style={{ flex: 1, height: 26, padding: '3px 8px' }} placeholder="Why not? (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <button className="btn danger small" onClick={() => answers.approve!(it.id, 'no', reason || undefined)}>
-              Deny
-            </button>
+        <div className="ask in-tool">
+          <div className="ask-text"><strong>Allow this?</strong><span>{ap.summary}{ap.why ? `. Asking because ${ap.why}.` : ''}</span></div>
+          <div className="ask-row">
+            <button className="btn yes" autoFocus onClick={() => answers.approve!(it.id, 'once')}><IconCheck size={13} /> Allow</button>
+            {ap.session && <button className="btn" title={ap.session} onClick={() => answers.approve!(it.id, 'session')}>Allow from now on</button>}
+            <input className="input" placeholder="Why not, or what to do instead (optional)" value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && answers.approve!(it.id, 'no', reason || undefined)} />
+            <button className="btn no" onClick={() => answers.approve!(it.id, 'no', reason || undefined)}>Deny</button>
           </div>
         </div>
       )}
-      {ap?.decided && <div className="hint" style={{ padding: '4px 12px 8px' }}>{ap.decided === 'allowed' ? 'Allowed' : `Denied${ap.reason ? `: ${ap.reason}` : ''}`}</div>}
+      {ap?.decided === 'denied' && <div className="check-note">Denied{ap.reason ? `: ${ap.reason}` : ''}</div>}
     </div>
   )
-}
+})
 
-function Question({ it, answers }: { it: Extract<Item, { kind: 'question' }>; answers: Answers }) {
+const Question = memo(function Question({ it, answers }: { it: Extract<Item, { kind: 'question' }>; answers: Answers }) {
   const [text, setText] = useState('')
   const [picked, setPicked] = useState<string[]>([])
   const done = it.answer != null
   return (
-    <div className={'card ask' + (done ? ' done' : '')}>
-      <div className="label">Question</div>
-      <div>{it.question}</div>
-      {done ? (
-        <div className="hint">Answered: {it.answer}</div>
-      ) : answers.answer ? (
+    <div className={`card ask${done ? ' done' : ''}`}>
+      <div className="ask-text"><strong>{it.question}</strong>{done && <span>You said: {it.answer}</span>}</div>
+      {!done && !answers.answer && <span className="muted">Waiting for an answer on the board.</span>}
+      {!done && answers.answer && (
         <>
           {it.options.length > 0 && (
-            <div className="row">
+            <div className="ask-row">
               {it.options.map((o) => (
-                <button
-                  key={o}
-                  className={'btn small' + (picked.includes(o) ? ' primary' : '')}
-                  onClick={() => (it.multiple ? setPicked(picked.includes(o) ? picked.filter((p) => p !== o) : [...picked, o]) : answers.answer!(it.id, o))}
-                >
-                  {o}
-                </button>
+                <button key={o} className={`btn${picked.includes(o) ? ' picked' : ''}`} onClick={() => (it.multiple ? setPicked(picked.includes(o) ? picked.filter((p) => p !== o) : [...picked, o]) : answers.answer!(it.id, o))}>{o}</button>
               ))}
-              {it.multiple && (
-                <button className="btn signal small" disabled={!picked.length} onClick={() => answers.answer!(it.id, picked)}>
-                  Answer
-                </button>
-              )}
+              {it.multiple && <button className="btn yes" disabled={!picked.length} onClick={() => answers.answer!(it.id, picked)}>Answer</button>}
             </div>
           )}
-          <div className="row">
-            <input className="input" style={{ flex: 1 }} placeholder="Or answer in your own words" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && text.trim() && answers.answer!(it.id, text.trim())} />
-            <button className="btn small" disabled={!text.trim()} onClick={() => answers.answer!(it.id, text.trim())}>
-              Send
-            </button>
+          <div className="ask-row">
+            <input className="input" placeholder="Or answer in your own words" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && text.trim() && answers.answer!(it.id, text.trim())} />
+            <button className="btn" disabled={!text.trim()} onClick={() => answers.answer!(it.id, text.trim())}>Send</button>
           </div>
         </>
-      ) : (
-        <div className="hint">Waiting for an answer on the board.</div>
       )}
     </div>
   )
-}
+})
 
-function Plan({ it, answers }: { it: Extract<Item, { kind: 'plan' }>; answers: Answers }) {
+const Plan = memo(function Plan({ it, answers }: { it: Extract<Item, { kind: 'plan' }>; answers: Answers }) {
   const [feedback, setFeedback] = useState('')
   const done = it.answer != null
   return (
-    <div className={'card ask' + (done ? ' done' : '')}>
-      <div className="label">Plan ready</div>
-      <div className="plan-body">
-        <Markdown text={it.plan} />
-      </div>
-      {done ? (
-        <div className="hint">{it.answer}</div>
-      ) : (
-        answers.plan && (
-          <div className="row">
-            <button className="btn signal small" onClick={() => answers.plan!(it.id, 'accept_edits')}>
-              Go, and allow edits
-            </button>
-            <button className="btn small" onClick={() => answers.plan!(it.id, 'go')}>
-              Go, asking before edits
-            </button>
-            <input className="input" style={{ flex: 1, height: 26, padding: '3px 8px' }} placeholder="Or say what to change" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
-            <button className="btn small" disabled={!feedback.trim()} onClick={() => answers.plan!(it.id, 'keep_planning', feedback.trim())}>
-              Keep planning
-            </button>
-          </div>
-        )
+    <div className={`card ask plan${done ? ' done' : ''}`}>
+      <div className="ask-text"><strong>{done ? 'The plan' : 'The plan is ready'}</strong>{done && <span>{it.answer}</span>}</div>
+      <div className="plan-body"><Markdown text={it.plan} /></div>
+      {!done && answers.plan && (
+        <div className="ask-row">
+          <button className="btn yes" onClick={() => answers.plan!(it.id, 'accept_edits')}>Go ahead</button>
+          <button className="btn" title="Each edit and command waits for you" onClick={() => answers.plan!(it.id, 'go')}>Go, but ask before changes</button>
+          <input className="input" placeholder="Or say what to change" value={feedback} onChange={(e) => setFeedback(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && feedback.trim() && answers.plan!(it.id, 'keep_planning', feedback.trim())} />
+          <button className="btn" disabled={!feedback.trim()} onClick={() => answers.plan!(it.id, 'keep_planning', feedback.trim())}>Keep planning</button>
+        </div>
       )}
     </div>
   )
-}
+})
 
-function Thinking({ it }: { it: Extract<Item, { kind: 'thinking' }> }) {
-  return (
-    <details className="think" open={it.streaming}>
-      <summary>
-        {it.streaming ? 'Thinking…' : 'Thought'} <span className="faint">· {it.text.length.toLocaleString()} characters</span>
-      </summary>
-      <div className="body">{it.text}</div>
-    </details>
-  )
-}
-
-export function Transcript({ c, answers, empty }: { c: Conversation; answers: Answers; empty?: React.ReactNode }) {
-  const end = useRef<HTMLDivElement>(null)
-  const box = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
+const Thinking = memo(function Thinking({ it, live }: { it: Extract<Item, { kind: 'thinking' }>; live: boolean }) {
+  const [open, setOpen] = useState<boolean | null>(null)
+  const shown = open ?? (live && it.streaming)
+  const { box, away, on } = useFollow()
+  // Someone reading back through it keeps it open when the thinking ends.
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: 'end' })
-  })
+    if (away && it.streaming) setOpen(true)
+  }, [away, it.streaming])
   return (
-    <div
-      className="scroll"
-      ref={box}
-      onScroll={() => {
-        const b = box.current!
-        stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 120
-      }}
-    >
-      <div className="transcript">
-        {c.items.length === 0 && empty}
-        {c.items.map((it) => {
-          switch (it.kind) {
-            case 'user':
-              return (
-                <div key={it.id} className="msg-user">
-                  {it.text}
-                </div>
-              )
-            case 'text':
-              return <Markdown key={it.id} text={it.text} streaming={it.streaming} />
-            case 'thinking':
-              return <Thinking key={it.id} it={it} />
-            case 'tool':
-              return <Tool key={it.id} it={it} answers={answers} />
-            case 'question':
-              return <Question key={it.id} it={it} answers={answers} />
-            case 'plan':
-              return <Plan key={it.id} it={it} answers={answers} />
-            case 'notice':
-              return (
-                <div key={it.id} className={'notice' + (it.tone === 'error' ? ' error' : '')}>
-                  {it.text}
-                  {it.more && (
-                    <details>
-                      <summary className="faint">The summary</summary>
-                      <div style={{ whiteSpace: 'pre-wrap' }}>{it.more}</div>
-                    </details>
-                  )}
-                </div>
-              )
-            case 'turn':
-              return (
-                <div key={it.id} className="turn-end">
-                  <span>{it.reason === 'done' ? 'Done' : it.reason}</span>
-                  <span>·</span>
-                  <span>
-                    {it.steps} model call{it.steps === 1 ? '' : 's'}
-                  </span>
-                  <span>·</span>
-                  <span>{it.seconds < 60 ? `${it.seconds.toFixed(0)} s` : `${Math.floor(it.seconds / 60)} min ${Math.round(it.seconds % 60)} s`}</span>
-                </div>
-              )
-          }
-        })}
-        {c.progress && (
-          <div className="progress-line">
-            <span className="spin" /> {c.progress.name} {c.progress.path ?? ''} · {c.progress.chars.toLocaleString()} characters so far
-          </div>
-        )}
-        {c.ended && (
-          <div className="notice error">
-            Betty has ended{c.ended.code != null ? ` (exit code ${c.ended.code})` : ''}.
-            {c.ended.notes.length > 0 && <pre style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>{c.ended.notes.slice(-6).join('\n')}</pre>}
-          </div>
-        )}
-        <div ref={end} />
+    <div className={`think${shown ? ' open' : ''}${it.streaming ? ' streaming' : ''}`}>
+      <button onClick={() => setOpen(!shown)} aria-expanded={shown}>
+        <IconChevron size={11} className="chev" /> {it.streaming ? 'Thinking' : 'Thought'} <em>about {Math.max(1, Math.round(it.text.length / 6)).toLocaleString()} words</em>
+      </button>
+      {shown && <div ref={box} {...on}>{it.text}</div>}
+    </div>
+  )
+})
+
+function one(it: Exclude<Item, ToolItem>, answers: Answers, thinking: string): ReactNode {
+  switch (it.kind) {
+    case 'user':
+      return <div key={it.id} className="said">{it.text}{it.pictures ? <small>{plural(it.pictures, 'picture')}</small> : null}</div>
+    case 'text':
+      return it.text.trim() ? <Markdown key={it.id} text={it.text} streaming={it.streaming} /> : null
+    case 'thinking':
+      return thinking === 'hidden' ? null : <Thinking key={it.id} it={it} live={thinking === 'live'} />
+    case 'question':
+      return <Question key={it.id} it={it} answers={answers} />
+    case 'plan':
+      return <Plan key={it.id} it={it} answers={answers} />
+    case 'notice':
+      return (
+        <div key={it.id} className={`notice ${it.tone}`}>
+          {it.text}
+          {it.more && <details><summary>Show it</summary><div>{it.more}</div></details>}
+        </div>
+      )
+    case 'turn':
+      return (
+        <div key={it.id} className={`turn${it.reason === 'done' ? '' : ' odd'}`}>
+          <span>{it.reason === 'done' ? 'Done' : it.reason === 'cancelled' ? 'Stopped' : it.reason === 'length' ? 'The reply hit its length limit' : it.reason === 'max_steps' ? 'Stopped at the step limit' : it.reason} in {duration(it.seconds * 1000)}, {plural(it.steps, 'model call')}</span>
+        </div>
+      )
+  }
+}
+
+export function Transcript({ c, answers, empty, foot }: { c: Conversation; answers: Answers; empty?: ReactNode; foot?: number }) {
+  const { box, away, toEnd, on } = useFollow()
+  const { thinking } = settings.use()
+  // A run of tool calls, with nothing said between them, sits together.
+  const rows: ReactNode[] = []
+  let run: ToolItem[] = []
+  const flush = () => {
+    if (run.length) rows.push(<div key={'run-' + run[0].id} className="card steps">{run.map((t) => <Tool key={t.id} it={t} cwd={c.info?.cwd} answers={answers} />)}</div>)
+    run = []
+  }
+  // What Betty says as it starts (its sandbox, tools it left out) is folded into one line.
+  let start = c.items.findIndex((it) => it.kind !== 'notice' || it.tone === 'error')
+  if (start < 0) start = c.items.length
+  if (start > 0) {
+    rows.push(
+      <details key="start" className="start-notes">
+        <summary>{plural(start, 'note')} from Betty as it started</summary>
+        {c.items.slice(0, start).map((it) => it.kind === 'notice' && <p key={it.id}>{it.text}{it.more ? ` ${it.more}` : ''}</p>)}
+      </details>,
+    )
+  }
+  for (const it of c.items.slice(start)) {
+    if (it.kind === 'tool') {
+      if (it.name !== 'todo') run.push(it)
+      continue
+    }
+    const row = one(it, answers, thinking)
+    if (row) flush(), rows.push(row)
+  }
+  flush()
+  return (
+    <div className="scroll-wrap">
+      <div className="scroll" ref={box} {...on} style={{ '--foot': `${foot ?? 0}px` } as React.CSSProperties}>
+        <div className="transcript">
+          {rows}
+          {rows.length === (start > 0 ? 1 : 0) && !c.busy && !c.waiting.length && empty}
+          {c.progress && c.progress.chars > 400 && (
+            <div className="progress"><i className="spin" /> Writing {c.progress.path ? <code>{c.progress.path}</code> : c.progress.name}, {c.progress.chars.toLocaleString()} characters so far</div>
+          )}
+          {c.waiting.map((w, i) => <div key={i} className="said next"><small>{c.busy ? 'Next, when this turn ends' : 'Sending…'}</small>{w}</div>)}
+          {c.ended && (
+            <div className="notice error">
+              Betty has ended{c.ended.code ? ` (exit code ${c.ended.code})` : ''}. Send a message to carry the conversation on.
+              {c.ended.code !== 0 && c.ended.notes.length > 0 && <pre>{c.ended.notes.slice(-6).join('\n')}</pre>}
+            </div>
+          )}
+        </div>
       </div>
+      {away && (
+        <button className="to-end" onClick={toEnd}>
+          <IconChevron size={13} /> Latest
+        </button>
+      )}
     </div>
   )
 }

@@ -12,7 +12,7 @@ export interface Approval {
 }
 
 export type Item =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; pictures?: number }
   | { kind: 'text'; id: string; text: string; streaming: boolean }
   | { kind: 'thinking'; id: string; text: string; streaming: boolean }
   | {
@@ -24,6 +24,8 @@ export type Item =
       output?: string
       ms?: number
       approval?: Approval
+      /** When it began (ms), for its clock while it runs. */
+      at?: number
     }
   | { kind: 'question'; id: string; question: string; options: string[]; multiple: boolean; answer?: string }
   | { kind: 'plan'; id: string; plan: string; answer?: string }
@@ -39,6 +41,16 @@ export interface Info {
   efforts: string[]
 }
 
+/** One call to the model, and what it cost. */
+export interface Call {
+  read: number
+  cached: number
+  wrote: number
+  readTps?: number
+  writeTps?: number
+  seconds?: number
+}
+
 export interface Conversation {
   items: Item[]
   info: Info | null
@@ -46,6 +58,7 @@ export interface Conversation {
   /** When the turn in progress began (ms since the epoch). */
   since: number
   used: number
+  calls: Call[]
   readTps?: number
   writeTps?: number
   mode: string
@@ -54,9 +67,13 @@ export interface Conversation {
   progress?: { name: string; chars: number; path?: string }
   ended?: { code: number | null; notes: string[] }
   steps: number
+  /** Requests sent while a turn runs; Betty takes them up when it ends. */
+  waiting: string[]
+  /** Betty's own name for the session, to carry it on later. */
+  saved?: string
 }
 
-export const fresh = (mode = 'default'): Conversation => ({ items: [], info: null, busy: false, since: 0, used: 0, mode, effort: '', steps: 0 })
+export const fresh = (mode = 'default'): Conversation => ({ items: [], info: null, busy: false, since: 0, used: 0, calls: [], mode, effort: '', steps: 0, waiting: [] })
 
 let seq = 0
 const uid = (p: string) => `${p}-${++seq}`
@@ -90,9 +107,14 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         info: { model: e.model, cwd: e.cwd, tools: e.tools ?? [], opening: e.opening_tokens ?? 0, context: e.context ?? 0, efforts: e.efforts ?? [] },
         used: c.used || e.opening_tokens || 0,
         effort: e.effort ?? c.effort,
+        saved: e.session ?? c.saved,
+        ended: undefined,
       }
-    case 'turn_start':
-      return { ...c, busy: true, since: Date.now(), steps: 0, items: [...settle(c.items), { kind: 'user', id: uid('u'), text: e.text ?? '' }] }
+    case 'turn_start': {
+      const text = e.text ?? ''
+      const at = c.waiting.indexOf(text)
+      return { ...c, busy: true, since: Date.now(), steps: 0, waiting: at < 0 ? c.waiting : c.waiting.filter((_, i) => i !== at), items: [...settle(c.items), { kind: 'user', id: uid('u'), text }] }
+    }
     case 'thinking': {
       const last = c.items[c.items.length - 1]
       if (last?.kind === 'thinking' && last.streaming) {
@@ -110,7 +132,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
     case 'tool_progress':
       return { ...c, progress: { name: e.name, chars: e.chars, path: e.path } }
     case 'tool_call':
-      return { ...c, progress: undefined, items: [...settle(c.items), { kind: 'tool', id: e.id, name: e.name, args: e.args, status: 'running' }] }
+      return { ...c, progress: undefined, items: [...settle(c.items), { kind: 'tool', id: e.id, name: e.name, args: e.args, status: 'running', at: Date.now() }] }
     case 'approval_request':
       return {
         ...c,
@@ -151,6 +173,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         ...c,
         items: settle(c.items),
         steps: c.steps + (e.n ? 1 : 0),
+        calls: [...c.calls.slice(-399), { read: u.prompt_tokens ?? 0, cached: u.cached_tokens ?? 0, wrote: u.completion_tokens ?? 0, readTps: u.read_tps, writeTps: u.write_tps, seconds: u.total_s }],
         used: (u.prompt_tokens ?? 0) + (u.completion_tokens ?? 0) || c.used,
         readTps: u.read_tps ?? c.readTps,
         writeTps: u.write_tps ?? c.writeTps,
@@ -164,8 +187,12 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         used: e.after_tokens ?? c.used,
         items: [...settle(c.items), { kind: 'notice', id: uid('n'), tone: 'info', text: `The conversation was compacted: ${Number(e.before_tokens).toLocaleString()} tokens became a summary.`, more: e.summary }],
       }
-    case 'rewound':
-      return { ...c, items: [...c.items, { kind: 'notice', id: uid('n'), tone: 'info', text: `Rewound to before request ${e.request}.` }] }
+    case 'rewound': {
+      // Cut the view where Betty cut the conversation: before the person's nth request.
+      let n = 0
+      const at = c.items.findIndex((it) => it.kind === 'user' && ++n === e.request)
+      return { ...c, items: [...(at < 0 ? c.items : c.items.slice(0, at)), { kind: 'notice', id: uid('n'), tone: 'info', text: `Rewound to before request ${e.request}.` }] }
+    }
     case 'notice':
       return { ...c, items: [...settle(c.items), { kind: 'notice', id: uid('n'), tone: 'info', text: e.message }] }
     case 'error':
@@ -178,7 +205,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         items: [...settle(c.items), { kind: 'turn', id: uid('end'), steps: e.steps ?? c.steps, reason: e.reason, seconds: c.since ? (Date.now() - c.since) / 1000 : 0 }],
       }
     case 'exited':
-      return { ...c, busy: false, ended: { code: e.code ?? null, notes: e.notes ?? [] } }
+      return { ...c, busy: false, progress: undefined, waiting: [], items: settle(c.items), ended: { code: e.code ?? null, notes: e.notes ?? [] } }
     default:
       return c
   }
@@ -189,8 +216,191 @@ export function answered(c: Conversation, id: string, answer: string): Conversat
   return { ...c, items: c.items.map((it) => ((it.kind === 'question' || it.kind === 'plan') && it.id === id ? { ...it, answer } : it)) }
 }
 
-/** A token count, short: 2,412 → 2.4K; a power-of-two window such as 131,072 → 128K. */
-export const kTokens = (n: number) => {
-  if (n >= 4096 && n % 1024 === 0) return `${n / 1024}K`
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}K` : String(n)
+/** A saved conversation, from its log (docs/session-log.md in Betty's repository). */
+export function fromLog(records: any[]): Conversation {
+  let c = fresh()
+  let items: Item[] = []
+  // How many items there were before each message, so a rewind to the first N messages can cut there.
+  let marks: number[] = []
+  let turnAt = 0
+  const note = (text: string, more?: string) => items.push({ kind: 'notice', id: uid('n'), tone: 'info', text, more })
+  for (const r of records) {
+    if (r.session) {
+      c.info = { model: r.session.model ?? '', cwd: r.session.cwd ?? '', tools: [], opening: 0, context: 0, efforts: [] }
+      c.saved = r.session.id
+    } else if (r.message) {
+      const m = r.message
+      marks.push(items.length)
+      if (m.role === 'user') {
+        const text = (m.content ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n')
+        const pictures = (m.content ?? []).filter((p: any) => p.type === 'image').length
+        if (m.origin === 'summary') note('The conversation was compacted: this summary took its place.', text)
+        else if (m.origin) note('A hook sent the model back to work.', text)
+        else {
+          items.push({ kind: 'user', id: uid('u'), text, ...(pictures ? { pictures } : {}) })
+          turnAt = r.t ?? 0
+        }
+      } else if (m.role === 'assistant') {
+        if (m.thinking) items.push({ kind: 'thinking', id: uid('th'), text: m.thinking, streaming: false })
+        if (m.text) items.push({ kind: 'text', id: uid('t'), text: m.text, streaming: false })
+        for (const call of m.calls ?? []) items.push({ kind: 'tool', id: call.id, name: call.name, args: call.args, status: 'done' })
+      } else if (m.role === 'tool') {
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i]
+          if (it.kind === 'tool' && it.id === m.call_id) {
+            items[i] = { ...it, status: m.is_error ? 'failed' : 'done', output: m.output }
+            break
+          }
+        }
+      }
+    } else if (r.event?.type === 'step') {
+      c.items = []
+      c = apply(c, r.event)
+    } else if (r.event?.type === 'turn_end') {
+      items.push({ kind: 'turn', id: uid('end'), steps: r.event.steps ?? 0, reason: r.event.reason ?? 'done', seconds: Math.max(0, (r.t ?? 0) - turnAt) })
+    } else if (r.rewind) {
+      const keep = r.rewind.keep ?? 0
+      items = items.slice(0, marks[keep] ?? items.length)
+      marks = marks.slice(0, keep)
+      note('Rewound to here.')
+    } else if (r.reset) {
+      marks = (r.reset.messages ?? []).map(() => items.length)
+      if (r.reset.why === 'compacted') note('The conversation was compacted.')
+    }
+  }
+  return { ...c, items }
 }
+
+// ── What the side panel makes of a conversation ───────────────────────────────
+
+export interface Todo {
+  text: string
+  status: 'pending' | 'in_progress' | 'done'
+}
+
+/** The model's own to-do list as it stands: each call to its `todo` tool carries the whole of it. */
+export function todosOf(items: Item[]): Todo[] {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'tool' && it.name === 'todo' && Array.isArray(it.args?.items)) {
+      return it.args.items
+        .map((t: any) => ({ text: String(t?.text ?? t?.content ?? ''), status: /^(done|completed)$/.test(t?.status) ? 'done' : /progress|doing|active/.test(t?.status) ? 'in_progress' : 'pending' }))
+        .filter((t: Todo) => t.text)
+    }
+  }
+  return []
+}
+
+/** One change the model made to a file: an edit's two sides, or a whole file written. */
+export interface Change {
+  id: string
+  before: string
+  after: string
+  whole: boolean
+}
+export interface Changed {
+  path: string
+  changes: Change[]
+  added: number
+  removed: number
+}
+
+/** The files the model has changed, latest first, with each change (calls that failed changed nothing). */
+export function changedFiles(items: Item[], count: (before: string, after: string) => [number, number]): Changed[] {
+  const files = new Map<string, Changed>()
+  for (const it of items) {
+    if (it.kind !== 'tool' || it.status !== 'done' || !it.args || typeof it.args !== 'object') continue
+    const path = it.args.path
+    if (typeof path !== 'string' || (it.name !== 'edit' && it.name !== 'write')) continue
+    const change: Change = it.name === 'edit' ? { id: it.id, before: String(it.args.old_text ?? ''), after: String(it.args.new_text ?? ''), whole: false } : { id: it.id, before: '', after: String(it.args.content ?? ''), whole: true }
+    const [added, removed] = count(change.before, change.after)
+    const f = files.get(path) ?? { path, changes: [], added: 0, removed: 0 }
+    // Written whole again: what came before is gone.
+    if (change.whole) (f.changes = []), (f.added = 0), (f.removed = 0)
+    files.delete(path)
+    files.set(path, { path, changes: [...f.changes, change], added: f.added + added, removed: f.removed + removed })
+  }
+  return [...files.values()].reverse()
+}
+
+export interface Job {
+  id: string
+  command: string
+  running: boolean
+}
+/** The commands the model left running in the background, from its calls. */
+export function jobsOf(items: Item[]): Job[] {
+  const jobs = new Map<string, Job>()
+  for (const it of items) {
+    if (it.kind !== 'tool') continue
+    if (it.name === 'bash' && it.args?.background && it.output) {
+      const id = /\bjob\d+\b/.exec(it.output)?.[0]
+      if (id) jobs.set(id, { id, command: String(it.args.command ?? ''), running: true })
+    } else if (it.name === 'bash_stop' && it.status === 'done') {
+      const job = jobs.get(String(it.args?.id ?? ''))
+      if (job) job.running = false
+    } else if (it.name === 'bash_output' && it.output && /exited|finished|ended/i.test(it.output.split('\n')[0])) {
+      const job = jobs.get(String(it.args?.id ?? ''))
+      if (job) job.running = false
+    }
+  }
+  return [...jobs.values()]
+}
+
+export interface Share {
+  what: 'opening' | 'you' | 'model' | 'tools'
+  tokens: number
+}
+/**
+ * Roughly what fills the context: the opening prompt is known, and the rest is shared out by how much text there is of
+ * each kind, since a server reports only the total.
+ */
+export function sharesOf(c: Conversation): Share[] {
+  let you = 0
+  let model = 0
+  let tools = 0
+  for (const it of c.items) {
+    if (it.kind === 'user') you += it.text.length
+    else if (it.kind === 'text') model += it.text.length
+    else if (it.kind === 'tool') {
+      model += it.args ? JSON.stringify(it.args).length : 0
+      tools += it.output?.length ?? 0
+    }
+  }
+  const opening = Math.min(c.info?.opening ?? 0, c.used)
+  const rest = Math.max(0, c.used - opening)
+  const all = you + model + tools
+  const part = (n: number) => (all ? Math.round((n / all) * rest) : 0)
+  return [
+    { what: 'opening', tokens: all ? opening : c.used },
+    { what: 'you', tokens: part(you) },
+    { what: 'model', tokens: part(model) },
+    { what: 'tools', tokens: part(tools) },
+  ]
+}
+
+/** What the model is doing, in a few words. */
+export function doing(c: Conversation): string {
+  const last = c.items[c.items.length - 1]
+  if (c.progress) return `Writing ${c.progress.path ?? `a ${c.progress.name} call`}…`
+  switch (last?.kind) {
+    case 'user':
+      return 'Reading…'
+    case 'thinking':
+      return 'Thinking…'
+    case 'text':
+      return last.streaming ? 'Writing…' : 'Thinking…'
+    case 'tool':
+      return last.status === 'waiting' ? 'Needs you: an approval is waiting' : last.status === 'running' ? `Running ${last.name.replace(/^mcp__.+?__/, '').replace(/_/g, ' ')}…` : 'Reading the result…'
+    case 'question':
+      return last.answer == null ? 'Needs you: a question' : 'Thinking…'
+    case 'plan':
+      return last.answer == null ? 'Needs you: a plan is ready' : 'Thinking…'
+    default:
+      return 'Working…'
+  }
+}
+
+/** Something in the conversation waits for the person. */
+export const needsYou = (c: Conversation | undefined): boolean =>
+  !!c?.busy && c.items.slice(-12).some((it) => (it.kind === 'tool' && it.status === 'waiting') || ((it.kind === 'question' || it.kind === 'plan') && it.answer == null))

@@ -1,0 +1,69 @@
+// The swarm as the interface keeps it: the board's snapshot, and the events that change it.
+import type { Activity, BoardAgent, BoardFile, BoardMessage, BoardSnapshot, BoardTask, SwarmEvent } from './api'
+import type { Companion } from './settings'
+
+export interface SwarmView {
+  running: boolean
+  agents: Record<string, BoardAgent>
+  messages: BoardMessage[]
+  tasks: Record<number, BoardTask>
+  files: Record<string, BoardFile>
+  activity: Record<string, Activity[]>
+}
+
+export const noSwarm: SwarmView = { running: false, agents: {}, messages: [], tasks: {}, files: {}, activity: {} }
+
+export const fromSnapshot = (s: BoardSnapshot): SwarmView => ({
+  running: true,
+  agents: Object.fromEntries(s.agents.map((a) => [a.name, a])),
+  messages: s.messages,
+  tasks: Object.fromEntries((s.tasks ?? []).map((t) => [t.id, t])),
+  files: Object.fromEntries(s.files.map((f) => [f.name, f])),
+  activity: s.activity ?? {},
+})
+
+export function swarmApply(v: SwarmView, e: SwarmEvent): SwarmView {
+  switch (e.type) {
+    case 'agent':
+      return { ...v, agents: { ...v.agents, [e.agent.name]: e.agent } }
+    case 'message':
+      return v.messages.some((m) => m.id === e.message.id) ? v : { ...v, messages: [...v.messages, e.message] }
+    case 'task':
+      return { ...v, tasks: { ...v.tasks, [e.task.id]: e.task } }
+    case 'file':
+      return { ...v, files: { ...v.files, [e.file.name]: e.file } }
+    case 'activity':
+      return { ...v, activity: { ...v.activity, [e.agent]: [...(v.activity[e.agent] ?? []), { ts: e.ts, what: e.what, text: e.text }].slice(-40) } }
+  }
+}
+
+/** The snapshot Start returned, with whatever came in after it was taken. */
+export function merge(s: SwarmView, since: SwarmView): SwarmView {
+  const seen = new Set(s.messages.map((m) => m.id))
+  return {
+    ...s,
+    messages: [...s.messages, ...since.messages.filter((m) => !seen.has(m.id))].sort((a, b) => a.id - b.id),
+    tasks: { ...s.tasks, ...since.tasks },
+    files: { ...s.files, ...since.files },
+  }
+}
+
+/** The team in the order it's shown: whoever coordinates first, then as it was set up. */
+export const inOrder = (agents: BoardAgent[]) => [...agents].sort((a, b) => (a.role === 'coordinator' ? -1 : b.role === 'coordinator' ? 1 : a.seat - b.seat))
+
+/** Each agent's colour (a class, .who-N in styles.css) and its face, by its place in the team. */
+const FACES: Companion[] = ['professor', 'cat', 'snail', 'armadillo', 'spider', 'shrimp']
+export const faceOf = (at: number): Companion => FACES[Math.max(0, at) % FACES.length]
+export const whoClass = (names: string[], name: string) => (name === 'person' ? 'who-you' : name === 'board' ? 'who-board' : `who-${Math.max(0, names.indexOf(name)) % 6}`)
+/** What to call whoever a message is from or to: `you` is what the person wants to be called. */
+export const naming = (agents: Record<string, BoardAgent>, you: string) => (name: string) =>
+  name === 'person' ? you || 'You' : name === 'board' ? 'The board' : name === 'all' ? 'everyone' : agents[name]?.called || name
+export type Naming = ReturnType<typeof naming>
+
+/** Names as they are compared: "Big Red", "big-red" and "BigRed" are one (src-tauri/src/board.rs has the same). */
+export const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+/** A name as it's typed: letters, digits, spaces and a few marks, up to 32. */
+export const nameable = (typed: string) => typed.replace(/[^\p{L}\p{N} \-_.'’]/gu, '').replace(/^\s+/, '').slice(0, 32)
+
+/** Not well: its friends know not to wait for it. */
+export const unwell = (a: BoardAgent) => a.status === 'down' || a.status === 'error' || a.status === 'stalled'

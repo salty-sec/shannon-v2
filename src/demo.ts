@@ -1,5 +1,5 @@
 // Demo mode: when the interface is opened in an ordinary browser (no Tauri around it), Tauri's own test mock stands
-// in for the back end and plays a scripted conversation and a sample swarm. For working on the design, screenshots
+// in for the back end and plays a scripted conversation and a swarm at work. For working on the design, screenshots
 // and trying the interface without models; nothing here runs in the app.
 import { emit } from '@tauri-apps/api/event'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
@@ -7,112 +7,196 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const now = () => Date.now() / 1000
 
-const PROFILES = [
-  { name: 'qwen', display: 'Qwen 3 32B (llama.cpp)', api: 'chat', base_url: 'http://127.0.0.1:8080/v1', context: 32768, vision: false, efforts: [], source: '~/.config/betty/profiles/qwen.toml' },
-  { name: 'gemma', display: 'Gemma 4 27B (vLLM)', api: 'chat', base_url: 'http://127.0.0.1:8000/v1', context: 131072, vision: true, efforts: ['low', 'medium', 'high'], effort: 'high', source: '~/.config/betty/profiles/gemma.toml' },
-]
+const profile = (name: string, display: string, context: number, up: boolean | null, more = {}) => ({ name, display, api: 'chat', base_url: `http://127.0.0.1:${8080 + name.length}/v1`, context, vision: false, efforts: [], source: `~/.config/betty/profiles/${name}.toml`, up, ...more })
+const HERE = [profile('gemma', 'Gemma 4 27B', 131072, true, { vision: true, efforts: ['low', 'medium', 'high'], effort: 'high', server: { start: true, stop: true } }), profile('qwen', 'Qwen 3 32B', 32768, false, { server: { start: true, stop: true } })]
+const THERE: Record<string, unknown[]> = { 'you@workstation': [profile('big', 'Qwen 3 Coder 80B', 262144, true)], 'you@mini-pc': [profile('small', 'Mistral Small 4', 65536, true)] }
+const MACHINES = [{ name: 'Laptop', host: '' }, { name: 'Workstation', host: 'you@workstation' }, { name: 'Mini PC', host: 'you@mini-pc' }]
 
+const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:600 20px system-ui;background:linear-gradient(140deg,#e9f5f3,#fdeedd);color:#234}main{text-align:center}b{display:block;font-size:54px;letter-spacing:-2px}input{font:inherit;width:6em;padding:8px 12px;border:0;border-radius:10px;box-shadow:0 0 0 1px #2343}</style><main><p>5 km is</p><b>3.107 mi</b><p><input value="5"></p></main>`
+
+const ev = (session: string, event: Record<string, unknown>) => emit('betty-event', { session, event })
 async function stream(session: string, type: 'text' | 'thinking', text: string) {
   for (const piece of text.match(/.{1,6}/gs) ?? []) {
-    await emit('betty-event', { session, event: { type, delta: piece } })
-    await sleep(14)
+    await ev(session, { type, delta: piece })
+    await sleep(12)
   }
 }
+let answered: (() => void) | null = null
+const PLAN = ['Run the tests and see what fails', 'Fix the parser', 'Build the page', 'Run the tests again']
+const todo = (session: string, id: string, at: number) => {
+  void ev(session, { type: 'tool_call', id, name: 'todo', args: { items: PLAN.map((text, i) => ({ text, status: i < at ? 'done' : i === at ? 'in_progress' : 'pending' })) } })
+  return ev(session, { type: 'tool_result', id, name: 'todo', ok: true, ms: 1, output: 'Noted.' })
+}
+const step = (session: string, n: number, read: number, cached: number, wrote: number) =>
+  ev(session, { type: 'step', n, usage: { prompt_tokens: read, cached_tokens: cached, completion_tokens: wrote, read_tps: 690 + n * 9, write_tps: 31, total_s: wrote / 31 + (read - cached) / 700 }, stop: 'tool_use' })
 
-let pendingApproval: (() => void) | null = null
-
-async function conversation(session: string, request: string) {
-  const ev = (event: Record<string, unknown>) => emit('betty-event', { session, event })
-  await ev({ type: 'turn_start', turn: 1, text: request })
-  await stream(session, 'thinking', 'The tests fail on the parser. I should read the test output first, then the parser, then fix the off-by-one in the tokenizer.')
-  await ev({ type: 'step', n: 1, usage: { prompt_tokens: 2860, cached_tokens: 0, completion_tokens: 64, read_tps: 712, write_tps: 31 }, stop: 'tool_use' })
-  await ev({ type: 'tool_call', id: 'c1', name: 'bash', args: { command: 'python3 -m unittest -q' } })
+async function conversation(s: string, request: string) {
+  await ev(s, { type: 'turn_start', turn: 1, text: request })
+  // `?long`: a thought that goes on for about a minute, for trying to read back while it is still coming.
+  if (new URLSearchParams(location.search).has('long')) for (let n = 1; n < 160; n++) await stream(s, 'thinking', `${n}. The tokenizer reads a range such as 1-4 and the parser takes one from its end. `)
+  await stream(s, 'thinking', 'The tests fail on the parser. I should read the test output first, then the parser, then fix the off-by-one in the tokenizer. After that there is a page to build.')
+  await todo(s, 't0', 0)
+  await step(s, 1, 4860, 0, 164)
+  await ev(s, { type: 'tool_call', id: 'c1', name: 'bash', args: { command: 'python3 -m unittest -q' } })
   await sleep(500)
-  await ev({ type: 'tool_result', id: 'c1', name: 'bash', ok: false, ms: 420, output: 'FAIL: test_ranges (test_parse.ParseTests)\nAssertionError: [(1, 4)] != [(1, 5)]\n\nRan 12 tests in 0.03s\nFAILED (failures=1)' })
-  await ev({ type: 'tool_call', id: 'c2', name: 'read', args: { path: 'parse.py' } })
+  await ev(s, { type: 'tool_result', id: 'c1', name: 'bash', ok: false, ms: 1420, output: 'FAIL: test_ranges (test_parse.ParseTests)\nAssertionError: [(1, 4)] != [(1, 5)]\n\nRan 12 tests in 0.03s\nFAILED (failures=1)' })
+  await ev(s, { type: 'tool_call', id: 'c2', name: 'read', args: { path: '/home/you/converter/parse.py' } })
   await sleep(200)
-  await ev({ type: 'tool_result', id: 'c2', name: 'read', ok: true, ms: 1, output: '1\tdef ranges(text):\n2\t    out = []\n3\t    for m in RANGE.finditer(text):\n4\t        out.append((int(m[1]), int(m[2]) - 1))\n5\t    return out' })
-  await ev({ type: 'step', n: 2, usage: { prompt_tokens: 3410, cached_tokens: 2860, completion_tokens: 120, read_tps: 690, write_tps: 30 }, stop: 'tool_use' })
-  await stream(session, 'text', 'The range end is made exclusive twice. Fixing it:')
-  await ev({ type: 'tool_call', id: 'c3', name: 'edit', args: { path: 'parse.py', old_text: '        out.append((int(m[1]), int(m[2]) - 1))', new_text: '        out.append((int(m[1]), int(m[2])))' } })
-  await ev({ type: 'approval_needed', id: 'c3', name: 'edit', args: {} })
-  await ev({ type: 'approval_request', id: 'c3', name: 'edit', summary: 'edit parse.py', why: 'it changes a file', session: 'allow changes to files in the project for the rest of this session' })
-  await new Promise<void>((r) => (pendingApproval = r))
-  await ev({ type: 'tool_result', id: 'c3', name: 'edit', ok: true, ms: 2, output: 'Changed parse.py at line 4.' })
-  await ev({ type: 'step', n: 3, usage: { prompt_tokens: 3700, cached_tokens: 3410, completion_tokens: 40, read_tps: 705, write_tps: 31 }, stop: 'tool_use' })
-  await ev({ type: 'tool_call', id: 'c4', name: 'bash', args: { command: 'python3 -m unittest -q' } })
+  await ev(s, { type: 'tool_result', id: 'c2', name: 'read', ok: true, ms: 1, output: '1\tdef ranges(text):\n2\t    out = []\n3\t    for m in RANGE.finditer(text):\n4\t        out.append((int(m[1]), int(m[2]) - 1))\n5\t    return out' })
+  await todo(s, 't1', 1)
+  await step(s, 2, 9410, 4860, 320)
+  await stream(s, 'text', 'The range end is made exclusive twice. Fixing it:')
+  await ev(s, { type: 'tool_call', id: 'c3', name: 'edit', args: { path: '/home/you/converter/parse.py', old_text: '    for m in RANGE.finditer(text):\n        out.append((int(m[1]), int(m[2]) - 1))\n    return out', new_text: '    for m in RANGE.finditer(text):\n        out.append((int(m[1]), int(m[2])))\n    return out' } })
+  await ev(s, { type: 'approval_request', id: 'c3', name: 'edit', summary: 'Edit parse.py', why: 'it changes a file', session: 'Allow changes to files in the project for the rest of this session' })
+  await new Promise<void>((r) => (answered = r))
+  await ev(s, { type: 'tool_result', id: 'c3', name: 'edit', ok: true, ms: 2, output: 'Changed parse.py at line 4.' })
+  await todo(s, 't2', 2)
+  await step(s, 3, 14700, 9410, 410)
+  await ev(s, { type: 'tool_call', id: 'c5', name: 'write', args: { path: '/home/you/converter/index.html', content: PAGE.replace(/></g, '>\n<') } })
+  await sleep(900)
+  await ev(s, { type: 'tool_result', id: 'c5', name: 'write', ok: true, ms: 3, output: 'Created index.html (9 lines).' })
+  await step(s, 4, 19810, 14700, 1290)
+  await todo(s, 't3', 3)
+  await ev(s, { type: 'tool_call', id: 'c4', name: 'bash', args: { command: 'python3 -m unittest -q' } })
   await sleep(400)
-  await ev({ type: 'tool_result', id: 'c4', name: 'bash', ok: true, ms: 380, output: 'Ran 12 tests in 0.03s\n\nOK' })
-  await ev({ type: 'step', n: 4, usage: { prompt_tokens: 3810, cached_tokens: 3700, completion_tokens: 90, read_tps: 720, write_tps: 31 }, stop: 'end' })
-  await stream(session, 'text', '\n\nFixed: `ranges()` subtracted one from the end, which the regex had already made exclusive. All **12 tests** pass now.')
-  await ev({ type: 'turn_end', turn: 1, steps: 4, reason: 'done' })
+  await ev(s, { type: 'tool_result', id: 'c4', name: 'bash', ok: true, ms: 380, output: 'Ran 12 tests in 0.03s\n\nOK' })
+  await todo(s, 't4', 4)
+  await step(s, 5, 21400, 19810, 190)
+  await stream(s, 'text', '\n\nBoth parts are done:\n\n- **The parser**: `ranges()` took one off an end the regex had already made exclusive.\n- **The page**: `index.html` converts as you type.\n\n```python\ndef ranges(text):\n    # The end is exclusive already.\n    return [(int(m[1]), int(m[2])) for m in RANGE.finditer(text)]\n```\n\n| Check | Result |\n| --- | --- |\n| Unit tests | 12 passed |\n| Page | opens, converts |')
+  await ev(s, { type: 'turn_end', turn: 1, steps: 5, reason: 'done' })
 }
 
-function swarmSnapshot() {
+// ── The swarm ─────────────────────────────────────────────────────────────────
+type Any = Record<string, any>
+const NAMES: Record<string, string> = { lead: 'Ada', builder: 'Big Red', tester: 'Pip' }
+function team() {
   const t = now()
-  const agents = [
-    { name: 'lead', role: 'coordinator', machine: 'workstation', model: 'Gemma 4 27B (vLLM)', status: 'idle', detail: 'turn 2 ended: done', context_used: 14210, context_max: 131072, last_heard: t - 20, question: null, session: 'swarm:lead' },
-    { name: 'builder', role: 'worker', machine: 'laptop', model: 'Qwen 3 32B (llama.cpp)', status: 'working', detail: 'thinking (4,500 characters)', context_used: 11800, context_max: 32768, last_heard: t - 3, question: null, session: 'swarm:builder' },
-    { name: 'tester', role: 'worker', machine: 'mini-pc', model: 'Mistral Small 4 (Ollama)', status: 'down', detail: 'its Betty process ended (exit code 255): Connection to mini-pc closed by remote host.', context_used: 6100, context_max: 32768, last_heard: t - 400, question: null, session: 'swarm:tester' },
-  ]
+  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
+  const task = (id: number, owner: string, title: string, status: string, note = ''): Any => ({ id, title, detail: `**${title}.** Put the finished files on the board, with how you checked them.`, owner, by: 'lead', status, note, ts: t - 500 + id * 20, updated: t - 90 + id * 10 })
   return {
-    agents,
+    agents: [agent('lead', 'coordinator', 'Workstation', 'Qwen 3 Coder 80B', 'working', 61200, 262144), agent('builder', 'worker', 'Laptop', 'Gemma 4 27B', 'working', 47800, 131072), agent('tester', 'worker', 'Mini PC', 'Mistral Small 4', 'idle', 46100, 65536)],
     messages: [
-      { id: 1, ts: t - 600, from: 'person', to: 'lead', text: 'Build a small unit converter: units.py, a CLI, and tests for both. Split it between the workers.', kind: 'message' },
-      { id: 2, ts: t - 590, from: 'lead', to: 'builder', text: 'Task 1: units.py with convert(value, from_unit, to_unit) for length and mass, raising ValueError for unknown units. Put it on the board with tests.', kind: 'message' },
-      { id: 3, ts: t - 589, from: 'lead', to: 'tester', text: 'Task 2: cli.py and test_cli.py. `python3 cli.py 5 km mi` prints `5 km = 3.107 mi`.', kind: 'message' },
-      { id: 4, ts: t - 410, from: 'board', to: 'lead', text: 'tester is down: its Betty process ended (exit code 255): Connection to mini-pc closed by remote host. Don’t wait for it; do its part another way.', kind: 'system' },
-      { id: 5, ts: t - 395, from: 'lead', to: 'person', text: 'tester went down, so I am writing cli.py and its tests myself. builder is still on units.py.', kind: 'message' },
+      { id: 1, ts: t - 600, from: 'person', to: 'lead', text: 'Build a small unit converter: `units.py`, a command line, a page, and tests for all of it.', kind: 'message' },
+      { id: 2, ts: t - 560, from: 'lead', to: 'builder', text: 'units.py, with convert() for length and mass\nRaise ValueError for unknown units.', kind: 'task', task: 1 },
+      { id: 3, ts: t - 555, from: 'lead', to: 'tester', text: 'Tests for the command line\n`python3 cli.py 5 km mi` prints `5 km = 3.107 mi`.', kind: 'task', task: 2 },
+      { id: 4, ts: t - 300, from: 'tester', to: 'lead', text: 'The tests are on the board. One question: should an unknown unit exit with **1** or **2**? I went with 2, as argparse does.', kind: 'message' },
+      { id: 5, ts: t - 290, from: 'lead', to: 'tester', text: '2 is right, keep it.', kind: 'message' },
+      { id: 6, ts: t - 120, from: 'lead', to: 'builder', text: 'index.html, converting as you type\nPlain HTML, no libraries.', kind: 'task', task: 3 },
     ],
-    files: [{ name: 'cli.py', by: 'lead', ts: t - 200, size: 918 }],
-    activity: {
-      lead: [
-        { ts: t - 300, what: 'tool', text: 'write {"path": "cli.py"}' },
-        { ts: t - 210, what: 'tool', text: 'bash {"command": "python3 -m unittest test_cli -v"}' },
-        { ts: t - 200, what: 'step', text: 'step 6: read 14210 (13900 cached), wrote 220, 1380 read/s, 61 written/s' },
-      ],
-      builder: [
-        { ts: t - 60, what: 'tool', text: 'write {"path": "units.py"}' },
-        { ts: t - 30, what: 'step', text: 'step 3: read 11800 (11400 cached), wrote 640, 410 read/s, 18 written/s' },
-      ],
-      tester: [{ ts: t - 410, what: 'error', text: 'its Betty process ended (exit code 255)' }],
-    },
+    tasks: [task(1, 'builder', 'units.py, with convert() for length and mass', 'done', '14 tests pass.'), task(2, 'tester', 'Tests for the command line', 'done', 'All 9 pass against cli.py.'), task(3, 'builder', 'index.html, converting as you type', 'doing'), task(4, 'tester', 'Check the page in a browser', 'todo')] as Any[],
+    files: [{ name: 'units.py', by: 'builder', ts: t - 280, size: 1420, text: true }, { name: 'test_cli.py', by: 'tester', ts: t - 300, size: 2210, text: true }, { name: 'index.html', by: 'builder', ts: t - 40, size: 780, text: true }, { name: 'sounds/done.wav', by: 'builder', ts: t - 35, size: 88244, text: false }] as Any[],
+    activity: { lead: [{ ts: t - 5, what: 'tool', text: 'bash python3 -m unittest -v' }], builder: [{ ts: t - 3, what: 'tool', text: 'write index.html' }], tester: [{ ts: t - 60, what: 'reply', text: 'All 9 pass.' }] },
   }
 }
+let swarm: ReturnType<typeof team> | null = null
+let beat = 0
+let talking = 0
+/** The swarm goes on by itself: messages, tasks, an agent that asks, one that goes down and comes back. */
+function play() {
+  let id = 6
+  const say = (from: string, to: string, text: string, kind = 'message') => emit('swarm', { type: 'message', message: { id: ++id, ts: now(), from, to, text, kind } })
+  const agent = (name: string, change: Any) => {
+    const a = swarm!.agents.find((x) => x.name === name)!
+    Object.assign(a, change, { last_heard: now() })
+    void emit('swarm', { type: 'agent', agent: { ...a } })
+  }
+  const task = (n: number, status: string, note = '') => emit('swarm', { type: 'task', task: { ...swarm!.tasks[n - 1], status, note, updated: now() } })
+  const scene = [
+    () => void say('builder', 'lead', 'The page is on the board. It converts on every keystroke and says so when a unit is unknown.'),
+    () => (void task(3, 'done', 'Works in Firefox and Chromium.'), agent('builder', { status: 'idle', context_used: 52400 })),
+    () => (void say('lead', 'tester', 'Check the page in a browser\nTry a negative number and an empty box.', 'task'), void task(4, 'doing'), agent('tester', { status: 'working', context_used: 48900 })),
+    () => (agent('tester', { status: 'working', context_used: 57300, question: { id: 'q', text: 'Should an empty box show nothing, or 0?', options: ['Nothing', '0'], to: 'person' } }), void say('tester', 'person', 'Should an empty box show nothing, or 0?', 'question')),
+    () => (agent('builder', { status: 'down', detail: 'Its Betty ended: the connection to the laptop closed.' }), void say('board', 'lead', 'builder is down: the connection closed. Don’t wait for it; do its part another way.', 'system')),
+  ]
+  let n = 0
+  clearInterval(beat)
+  beat = window.setInterval(() => (swarm && n < scene.length ? scene[n++]() : clearInterval(beat)), 5200)
+}
+
+const SAVED = [
+  ['Make the login page remember the last user', 0.2, 6], ['Why is the nightly build slower since Tuesday?', 5, 3], ['Write a script that renames my scans by date', 27, 9], ['Port the parser to Rust', 30, 14], ['Explain this repository to me', 100, 2],
+].map(([first, hours, requests], i) => ({ id: `s${i}`, cwd: '/home/you/converter', model: 'Gemma 4 27B', changed: now() - Number(hours) * 3600, requests, first }))
 
 export function startDemo() {
   mockWindows('main')
-  let swarm: ReturnType<typeof swarmSnapshot> | null = null
+  // Something like a desktop behind the see-through window.
+  document.documentElement.style.background = 'radial-gradient(circle at 25% 80%, #2c6e63, transparent 45%), radial-gradient(circle at 80% 30%, #7b4b8a, transparent 50%), linear-gradient(130deg, #1c2b45, #3d5a78)'
+  const kept: Any = { settings: { machines: MACHINES, you: 'Sam', voice: { url: 'http://127.0.0.1:8098', start: '', stop: '', model: '' } } }
+  const page = URL.createObjectURL(new Blob([PAGE], { type: 'text/html' })) + '#'
   mockIPC(
     async (cmd, args: any) => {
       switch (cmd) {
-        case 'profiles':
-          return PROFILES
+        case 'machine_status':
+          await sleep(300)
+          return args.host ? (THERE[args.host] ?? Promise.reject('No route to host')) : HERE
+        case 'model_server':
+          await sleep(1500)
+          HERE[1].up = args.action === 'start'
+          return args.action === 'start' ? 'It is running.' : 'Stopped.'
+        case 'saved_sessions':
+          return args.host ? [] : SAVED
+        case 'saved_session':
+          return [{ session: { id: args.id, model: 'Gemma 4 27B', cwd: '/home/you/converter' } }, { t: 1, message: { role: 'user', content: [{ type: 'text', text: SAVED.find((s) => s.id === args.id)?.first }] } }, { t: 9, message: { role: 'assistant', text: 'Done: it is kept in `localStorage` and filled in when the page opens.', calls: [] } }, { t: 9, event: { type: 'step', n: 1, usage: { prompt_tokens: 5200, cached_tokens: 0, completion_tokens: 90, read_tps: 700, write_tps: 31 } } }, { t: 9, event: { type: 'turn_end', steps: 1, reason: 'done' } }]
         case 'start_session': {
           const id = 'demo-' + Math.random().toString(36).slice(2, 8)
-          setTimeout(() => emit('betty-event', { session: id, event: { type: 'ready', protocol: 1, session: id, model: PROFILES[1].display, cwd: args.cwd, tools: Array(20).fill('t'), opening_tokens: 2412, context: 131072, efforts: ['low', 'medium', 'high'], effort: 'high' } }), 300)
+          setTimeout(() => ev(id, { type: 'ready', protocol: 1, session: id, model: HERE[0].display, cwd: '/home/you/converter', tools: Array(20).fill('t'), opening_tokens: 2412, context: 131072, efforts: ['low', 'medium', 'high'], effort: 'high' }), 200)
           return id
         }
-        case 'send':
-          if (args.message.type === 'request') conversation(args.session, args.message.text)
-          if (args.message.type === 'approval') {
-            emit('betty-event', { session: args.session, event: { type: 'approval_given', id: args.message.id, allowed: args.message.answer !== 'no' } })
-            pendingApproval?.()
-          }
+        case 'send': {
+          const m = args.message
+          if (m.type === 'request') setTimeout(() => conversation(args.session, m.text), 500)
+          if (m.type === 'approval') (void ev(args.session, { type: 'approval_given', id: m.id, allowed: m.answer !== 'no' }), answered?.())
+          if (m.type === 'command' && m.text.startsWith('/mode')) void ev(args.session, { type: 'mode_changed', mode: m.text.slice(6) })
+          if (m.type === 'command' && m.text.startsWith('/effort')) void ev(args.session, { type: 'effort_changed', effort: m.text.slice(8) })
           return null
+        }
         case 'swarm_state':
-          return swarm
+          return null
         case 'swarm_start':
-          swarm = swarmSnapshot()
+          swarm = team()
+          setTimeout(() => (void conversation('swarm:builder', 'New on the board for you: index.html, converting as you type'), play()), 400)
           return swarm
         case 'swarm_stop':
           swarm = null
           return null
         case 'swarm_post':
+          return emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'person', to: args.to, text: args.text, kind: 'message' } })
+        case 'swarm_rename': {
+          const a = swarm?.agents.find((x) => x.name === args.id)
+          if (!a) return null
+          void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is now called ${args.called}.`, kind: 'system' } })
+          a.called = args.called
+          return emit('swarm', { type: 'agent', agent: { ...a } })
+        }
+        case 'voice_listen':
+          clearInterval(talking)
+          talking = window.setInterval(() => void emit('voice', { level: Math.max(0, 0.45 + 0.4 * Math.sin(Date.now() / 260) * Math.sin(Date.now() / 90)) }), 50)
           return null
+        case 'voice_finish':
+          clearInterval(talking)
+          await sleep(900)
+          return 'Add a dark theme to the page, and remember which one I picked.'
+        case 'voice_forget':
+          clearInterval(talking)
+          return null
+        case 'voice_check':
+          return true
         case 'swarm_file':
-          return 'import sys\nfrom units import convert\n\n\ndef main(argv):\n    ...\n'
+          return args.name.endsWith('.html') ? PAGE.replace(/></g, '>\n<') : 'import sys\nfrom units import convert\n\n\ndef main(argv):\n    value, a, b = argv\n    print(f"{value} {a} = {convert(float(value), a, b):.4g} {b}")\n'
+        case 'preview_address':
+          return page
+        case 'glass':
+          return args.on
+        case 'folder':
+          return true
+        case 'desktop_dark':
+          return null
+        case 'about':
+          return { version: '0.2.0', betty: '~/.local/bin/betty', betty_version: 'betty 0.1.0', config: '~/.config/shannon-v2' }
         case 'load_config':
+          return kept[args.name] ?? null
+        case 'save_config':
+          kept[args.name] = args.value
           return null
         case 'home':
           return '/home/you'
