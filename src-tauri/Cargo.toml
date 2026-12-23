@@ -15,13 +15,23 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: a tool call's arguments are shown as the model wrote them.
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["process", "io-util", "sync", "time", "net", "macros", "rt-multi-thread"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tokio = { version = "1", features = ["process", "io-util", "sync", "time", "net", "macros", "rt-multi-thread", "fs", "signal"] }
+# The phone's side of the phone link. No TLS: the VPN or the home network carries it (docs/phone.md).
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+
+# What only runs on a computer: Betty, the board and the phone link's server.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-dialog = "2"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+tokio-util = { version = "0.7", features = ["io"] }
 uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+if-addrs = "0.14"
 dirs = "6"
 
 # The versions Tauri itself uses: glass.rs asks the desktop for blur through them, and `picture` draws the page.

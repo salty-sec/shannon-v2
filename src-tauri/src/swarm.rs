@@ -11,6 +11,7 @@ use crate::{
     agent::{self, Agent, Launch, Output},
     board::{self, AgentInfo, Board, Emit, Message, Question},
     files::Folder,
+    outbox::{self, Outbox, Sender},
     ssh,
 };
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,11 @@ tasks there.
 - Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
   whoever it goes to.";
 
+/// Added to both when the agents can send the person files.
+const SENDING: &str = "
+- When a finished file is something the person will want to keep (a report, a picture, an archive, a build), send it to
+  them with the send_file tool. Only the finished ones: work in progress stays on the board.";
+
 /// An agent while the swarm runs.
 struct Live {
     agent: Option<Agent>,
@@ -135,6 +141,8 @@ pub struct Swarm {
     /// Where each agent works: its computer (None: this one) and folder, for looking at its files.
     places: Mutex<HashMap<String, (Option<String>, String)>>,
     emit: Emit,
+    /// Where agents' files for the person go, when they can send any.
+    outbox: Option<Arc<Outbox>>,
     /// Set when the person stops the swarm: agents ending then are stopped, not down.
     stopping: std::sync::atomic::AtomicBool,
 }
@@ -165,7 +173,11 @@ fn id_for(name: &str, taken: &BTreeSet<String>) -> String {
 }
 
 impl Swarm {
-    pub async fn start(emit: Emit, config: SwarmConfig) -> Result<Arc<Swarm>, String> {
+    pub async fn start(
+        emit: Emit,
+        config: SwarmConfig,
+        outbox: Option<Arc<Outbox>>,
+    ) -> Result<Arc<Swarm>, String> {
         let coordinators: Vec<&AgentSpec> = config
             .agents
             .iter()
@@ -217,6 +229,7 @@ impl Swarm {
             places: Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
+            outbox,
         });
         let s = Arc::downgrade(&swarm);
         board.with_folders(Arc::new(move |id: &str| {
@@ -305,9 +318,21 @@ impl Swarm {
         port: u16,
         key: &str,
     ) -> Result<(), String> {
-        let settings =
+        let mut settings =
             format!("[mcp.servers.board]\nurl = \"http://127.0.0.1:{port}/mcp/{key}\"\n");
         let host = (!spec.host.trim().is_empty()).then(|| spec.host.trim().to_string());
+        let mut ports = vec![port];
+        if let Some(o) = &self.outbox {
+            let port = o.serve().await?;
+            let key = o.allow(Sender {
+                from: spec.name.clone(),
+                session: session_of(id),
+                host: host.clone(),
+                cwd: spec.workdir.clone(),
+            });
+            settings.push_str(&outbox::settings(port, &key));
+            ports.push(port);
+        }
         let (settings_path, workdir) = match &host {
             None => {
                 let dir = agent::state_dir().join("swarm");
@@ -341,7 +366,7 @@ impl Swarm {
             WORKER
         };
         let person = self.board.called("person");
-        let role = role
+        let mut role = role
             .replace("{name}", &self.board.called(id))
             .replace("{coordinator}", &self.board.called(&self.coordinator))
             .replace("{to_person}", &person)
@@ -353,6 +378,9 @@ impl Swarm {
                     format!("{person}, the person you work for,")
                 },
             );
+        if self.outbox.is_some() {
+            role.push_str(SENDING);
+        }
         let launch = Launch {
             host: host.clone(),
             cwd: workdir,
@@ -364,7 +392,7 @@ impl Swarm {
                 "--append-prompt".into(),
                 role,
             ],
-            forward_port: host.as_ref().map(|_| port),
+            forward_ports: ports,
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<Output>();
         let agent = Agent::start(&launch, tx).await?;
@@ -1002,6 +1030,11 @@ impl Swarm {
             a.stop().await;
         }
         drop(agents);
+        if let Some(o) = &self.outbox {
+            for n in &names {
+                o.close(&session_of(n));
+            }
+        }
         if let Some(stop) = self.stop_server.lock().unwrap().take() {
             let _ = stop.send(());
         }
@@ -1019,7 +1052,7 @@ impl Swarm {
     }
 }
 
-fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
+pub fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;

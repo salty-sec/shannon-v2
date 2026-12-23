@@ -37,7 +37,10 @@ Around those:
 - Earlier conversations from every computer in the sidebar, to read again or carry on.
 - A command palette (Ctrl+K) for everything the app can do.
 - Settings: palettes, dark and light, how see-through the glass is, text size, motion, your name and voice, your computers
-  and their models, how conversations behave, sounds and notifications.
+  and their models, how conversations behave, sounds, notifications, and your phone.
+- An **app for your phone** (Android). It connects to Shannon at home, over your own network or a VPN, and shows the
+  conversations and the swarm as they go, in the same look and colours; you can answer, steer and start work from it, and
+  the agents can send finished files to it. `docs/phone.md` says how to set it up and install it.
 - A window that is really see-through, with the desktop blurred behind it where the desktop can do that (KDE Plasma).
   Elsewhere the background is kept nearly solid, so text stays readable.
 
@@ -52,6 +55,8 @@ npm run tauri dev       # run it while developing
 npm run tauri build     # a .deb and an AppImage in src-tauri/target/release/bundle/
 ```
 
+`shannon serve` runs it without a window, for a computer that only your phone talks to.
+
 Shannon finds Betty as `betty` on the `PATH`, then `~/.local/bin/betty` (or the program named in `SHANNON_BETTY`). It
 needs a Betty new enough to list its profiles as JSON (`betty profiles --json`).
 
@@ -61,7 +66,7 @@ The first Shannon is its own project and carries on independently. Shannon v2 do
 
 ## Systems
 
-Linux first, Mac later. Windows is not a target.
+Linux first, Mac later. Windows is not a target. The phone app is for Android 11 and newer.
 
 ## Licence
 

@@ -92,7 +92,9 @@ fn main() {
         }
     });
     tauri::async_runtime::block_on(async move {
-        let swarm = Swarm::start(emit, config).await.expect("start the swarm");
+        let swarm = Swarm::start(emit, config, None)
+            .await
+            .expect("start the swarm");
         let coordinator = swarm.board.snapshot()["agents"]
             .as_array()
             .unwrap()

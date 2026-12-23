@@ -1,7 +1,7 @@
 // Shannon v2: the window. A slim title bar; the sidebar; whatever is in view (home, a conversation, the swarm); and the
 // side panel. This file holds what the rest shows: the conversations, the swarm, and what's saved.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, onBetty, onSwarm, type BettyEvent, type SwarmConfig } from './api'
+import { api, onBetty, onSession, onSwarm, type BettyEvent, type SwarmConfig } from './api'
 import { PALETTES } from './appearance'
 import { CommandPalette, type Command } from './components/CommandPalette'
 import type { Picture } from './components/Composer'
@@ -14,7 +14,7 @@ import { Settings } from './components/Settings'
 import { Sidebar, type SavedHere } from './components/Sidebar'
 import { Swarm } from './components/Swarm'
 import { Edges, TitleBar } from './components/TitleBar'
-import { IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconSidebar, IconSwarm, IconX } from './components/icons'
+import { IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconSidebar, IconSwarm, IconX } from './components/icons'
 import { ago, titleOf } from './format'
 import { look, machines, pick } from './machines'
 import { changeLook, machineName, settings } from './settings'
@@ -83,12 +83,28 @@ export default function App() {
     // While a swarm runs (from the moment Start is pressed until Stop), its events are folded in, even ones that
     // arrive before the snapshot Start returns.
     const off2 = onSwarm((e) => {
-      if (!swarmOn.current) return
+      // A phone can start and stop the swarm too.
+      if (e.type === 'started' || e.type === 'stopped') swarmOn.current = e.type === 'started'
+      else if (!swarmOn.current) return
       setSwarm((v) => swarmApply(v.running ? v : { ...noSwarm, running: true }, e))
       if (e.type === 'message' && e.message.to === 'person') {
         const from = naming(now.current.swarm.agents, '')(e.message.from)
         call(e.message.kind === 'question' ? `${from} has a question for you` : `${from} wrote to you`, e.message.text.slice(0, 200))
       }
+    })
+    // Conversations that a phone starts, names with its first request, or ends.
+    const off3 = onSession((s) => {
+      if (s.gone) {
+        setSessions((all) => all.filter((x) => x.id !== s.id))
+        setActive((a) => (a === s.id ? 'home' : a))
+        return
+      }
+      setConvs((all) => (all[s.id] ? all : { ...all, [s.id]: fresh(s.mode) }))
+      setSessions((all) => {
+        const known = all.find((x) => x.id === s.id)
+        if (!known) return [{ id: s.id, title: s.topic ? titleOf(s.topic) : s.title, cwd: s.cwd, profile: s.profile, host: s.host, mode: s.mode, live: true }, ...all]
+        return known.title === s.title && s.topic ? all.map((x) => (x === known ? { ...x, title: titleOf(s.topic) } : x)) : all
+      })
     })
     void api.swarmState().then((s) => {
       if (!s) return
@@ -99,6 +115,7 @@ export default function App() {
     return () => {
       void off.then((f) => f())
       void off2.then((f) => f())
+      void off3.then((f) => f())
     }
   }, [])
 
@@ -153,7 +170,7 @@ export default function App() {
       }
       const id = await api.startSession({ cwd: s.cwd, profile: s.profile, mode: s.mode, host: s.host, person: settings.get().you })
       const p = machines.get()[s.host]?.profiles.find((x) => x.name === s.profile)
-      setSessions((all) => [{ id, title: titleOf(text || 'Pictures'), cwd: s.cwd, profile: p?.display ?? s.profile, host: s.host, mode: s.mode, live: true, sees: p?.vision }, ...all])
+      setSessions((all) => [{ id, title: titleOf(text || 'Pictures'), cwd: s.cwd, profile: p?.display ?? s.profile, host: s.host, mode: s.mode, live: true, sees: p?.vision }, ...all.filter((m) => m.id !== id)])
       setConvs((all) => ({ ...all, [id]: { ...(all[id] ?? fresh(s.mode)), mode: s.mode } }))
       setActive(id)
       if (s.effort && s.effort !== p?.effort) send(id, { type: 'command', text: `/effort ${s.effort}` })
@@ -199,7 +216,7 @@ export default function App() {
         const since = all[id]
         return { ...all, [id]: since ? { ...old, ...since, items: [...old.items, ...since.items], calls: old.calls, used: old.used, mode } : { ...old, ended: undefined, info: null, mode } }
       })
-      setSessions((all) => all.map((m) => (m.id === meta.id ? { ...m, id, live: true, sees: p.vision, profile: p.display ?? p.name } : m)))
+      setSessions((all) => all.filter((m) => m.id !== id).map((m) => (m.id === meta.id ? { ...m, id, live: true, sees: p.vision, profile: p.display ?? p.name } : m)))
       setActive(id)
       request(id, text, pictures)
     } catch (e) {
@@ -292,6 +309,7 @@ export default function App() {
       { id: 'settings', group: 'Shannon', title: 'Settings', keys: ['Ctrl', ','], icon: <IconGear size={15} />, keywords: 'preferences options', run: () => openSettings('look') },
       { id: 'you', group: 'Shannon', title: 'You and your voice', icon: <IconMic size={15} />, keywords: 'name called microphone speech dictate talk', run: () => openSettings('you') },
       { id: 'computers', group: 'Shannon', title: 'Computers and models', icon: <IconGear size={15} />, keywords: 'ssh add machine server', run: () => openSettings('computers') },
+      { id: 'phone', group: 'Shannon', title: 'Your phone', icon: <IconPhone size={15} />, keywords: 'android pair link vpn', run: () => openSettings('phone') },
       { id: 'sidebar', group: 'Shannon', title: ui.sidebar.get() ? 'Hide the sidebar' : 'Show the sidebar', keys: ['Ctrl', 'B'], icon: <IconSidebar size={15} />, run: () => ui.sidebar.set(!ui.sidebar.get()) },
     )
     // Every model that can be started or stopped from here.

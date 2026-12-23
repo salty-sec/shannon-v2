@@ -2,9 +2,8 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What the main window may do: Tauri's core, events, its own title bar (moving, resizing, minimizing, maximizing and closing the window), the light or dark theme, and choosing a folder.",
-  "windows": [
-    "main"
-  ],
+  "windows": ["main"],
+  "platforms": ["linux", "macOS", "windows"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

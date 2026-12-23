@@ -2,7 +2,10 @@
 //! files they hand each other. The agents use it as MCP tools (an HTTP endpoint on 127.0.0.1, one secret address per
 //! agent); the app sees every change as an event, and the swarm runner (swarm.rs) delivers messages to the agents.
 
-use crate::files::{Folder, size};
+use crate::{
+    files::{Folder, size},
+    mcp::{self, Asked},
+};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -974,47 +977,25 @@ fn tools(person: &str) -> Value {
 
 /// Answer one JSON-RPC message from an agent's MCP client; None for a notification.
 async fn answer(board: &Board, agent: &str, msg: &Value) -> Option<Value> {
-    let id = msg.get("id")?.clone();
-    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-    let ok = |result: Value| Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
-    match method {
-        "initialize" => {
-            let version = msg
-                .pointer("/params/protocolVersion")
-                .and_then(Value::as_str)
-                .unwrap_or("2025-06-18");
-            ok(
-                json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}},
-                      "serverInfo": {"name": "board", "version": env!("CARGO_PKG_VERSION")}}),
-            )
-        }
-        "ping" => ok(json!({})),
-        "tools/list" => ok(json!({"tools": tools(&board.called("person"))})),
-        "tools/call" => {
-            let name = msg
-                .pointer("/params/name")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let empty = json!({});
-            let args = msg.pointer("/params/arguments").unwrap_or(&empty);
-            let (text, is_error) = match board.move_file(agent, name, args).await {
+    match mcp::read(msg, "board", || tools(&board.called("person"))) {
+        Asked::Nothing => None,
+        Asked::Reply(v) => Some(v),
+        Asked::Call { id, name, args } => {
+            let (text, is_error) = match board.move_file(agent, &name, &args).await {
                 Some(moved) => moved,
-                None => board.call(agent, name, args),
+                None => board.call(agent, &name, &args),
             };
             board.activity(
                 agent,
                 "board",
                 &format!("{name}: {}", text.chars().take(200).collect::<String>()),
             );
-            ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
+            Some(mcp::result(id, &text, is_error))
         }
-        _ => Some(
-            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("unknown method {method}")}}),
-        ),
     }
 }
 
-async fn mcp(
+async fn endpoint(
     State(board): State<Arc<Board>>,
     Path(key): Path<String>,
     Json(body): Json<Value>,
@@ -1048,7 +1029,7 @@ async fn mcp(
 /// Serve the board's MCP endpoint on 127.0.0.1 at a free port; returns the port.
 pub async fn serve(board: Arc<Board>) -> Result<(u16, tokio::sync::oneshot::Sender<()>), String> {
     let app = Router::new()
-        .route("/mcp/{key}", post(mcp))
+        .route("/mcp/{key}", post(endpoint))
         .with_state(board);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

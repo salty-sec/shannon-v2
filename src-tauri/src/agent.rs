@@ -26,8 +26,8 @@ pub struct Launch {
     pub profile: String,
     /// More arguments for `betty ask`.
     pub args: Vec<String>,
-    /// A port on this computer that Betty, on another computer, should reach at the same port number there.
-    pub forward_port: Option<u16>,
+    /// Ports on this computer that Betty, on another computer, should reach at the same port numbers there.
+    pub forward_ports: Vec<u16>,
 }
 
 /// What a running Betty process says, line by line, and when it ends.
@@ -253,7 +253,7 @@ impl Agent {
             Some(host) => {
                 ssh::connect(host, false).await?;
                 let mut c = ssh::command(host, false);
-                if let Some(p) = launch.forward_port {
+                for p in &launch.forward_ports {
                     c.args([
                         "-R",
                         &format!("127.0.0.1:{p}:127.0.0.1:{p}"),

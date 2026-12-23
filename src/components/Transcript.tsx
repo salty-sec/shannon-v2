@@ -41,7 +41,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v))
 
 /** What a tool call is about, in one line. */
-function about(name: string, a: any): string {
+export function about(name: string, a: any): string {
   if (!a || typeof a !== 'object') return str(a)
   switch (name.replace(/^mcp__board__/, '')) {
     case 'bash':
@@ -50,6 +50,7 @@ function about(name: string, a: any): string {
       return str(a.path) + (a.offset ? ` from line ${a.offset}` : '')
     case 'write':
     case 'edit':
+    case 'mcp__person__send_file':
       return str(a.path)
     case 'glob':
       return str(a.pattern)
