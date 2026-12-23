@@ -1,15 +1,21 @@
 // The guide, inside Shannon: the same pages as docs/ in the repository, so there is one text to keep right.
 import { useEffect, useRef } from 'react'
+import guideText from '../../docs/guide.md?raw'
 import servers from '../../docs/servers.md?raw'
 import swarm from '../../docs/swarm.md?raw'
-import { guide, onEscape, openGuide, type GuidePage } from '../ui'
-import { IconComputer, IconSwarm, IconX } from './icons'
+import { api } from '../api'
+import { guide, onEscape, openGuide, saying, type GuidePage } from '../ui'
+import { IconComputer, IconNote, IconSwarm, IconX } from './icons'
 import { Markdown } from './Transcript'
 
+const REPOSITORY = 'https://github.com/salty-sec/shannon-v2'
 const PAGES: Record<GuidePage, { name: string; text: string; icon: typeof IconX }> = {
+  guide: { name: 'Using Shannon', text: guideText, icon: IconNote },
   servers: { name: 'Model servers', text: servers, icon: IconComputer },
   swarm: { name: 'Swarms', text: swarm, icon: IconSwarm },
 }
+/** Pictures are for GitHub: here the app itself is right behind the page. */
+const words = (text: string) => text.replace(/^!\[.*\n+/gm, '')
 const sections = (text: string) => [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1])
 
 export function Guide() {
@@ -24,13 +30,17 @@ export function Guide() {
     else if (page.current) page.current.scrollTop = 0
   }, [at])
   if (!at) return null
-  // From one page to the other. Links to anywhere else open in the browser, as they do in a reply.
+  // From one page to another, or to a part of one (GitHub's anchors: small letters, with dashes between). The
+  // repository's other pages open there. Links to anywhere else open in the browser, as they do in a reply.
   const follow = (e: React.MouseEvent) => {
-    const to = (e.target as Element).closest('a')?.getAttribute('href')?.match(/^(\w+)\.md/)?.[1]
-    if (!to || !(to in PAGES)) return
+    const href = (e.target as Element).closest('a')?.getAttribute('href')
+    if (!href || /^\w+:/.test(href)) return
     e.preventDefault()
     e.stopPropagation()
-    openGuide(to as GuidePage)
+    const [file, anchor] = href.split('#')
+    const page = file ? file.replace(/\.md$/, '') : at.page
+    if (!(page in PAGES)) return void saying(api.openLink(new URL(file, `${REPOSITORY}/blob/main/docs/`).href))
+    openGuide(page as GuidePage, anchor && sections(PAGES[page as GuidePage].text).find((s) => s.toLowerCase().replace(/[^\w -]/g, '').replace(/ /g, '-') === anchor))
   }
   return (
     <div ref={back} className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
@@ -49,7 +59,7 @@ export function Guide() {
         </nav>
         <section>
           <header><span className="grow" /><button className="icon-btn" aria-label="Close" onClick={close}><IconX size={14} /></button></header>
-          <div ref={page} className="guide-page" onClickCapture={follow}><Markdown text={PAGES[at.page].text} /></div>
+          <div ref={page} className="guide-page" onClickCapture={follow}><Markdown text={words(PAGES[at.page].text)} /></div>
         </section>
       </div>
     </div>

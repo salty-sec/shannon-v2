@@ -1,0 +1,33 @@
+name: I tried it on my desktop
+description: Tell us how Shannon looks and works on your Linux desktop, good or bad.
+body:
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and system
+      description: Such as "GNOME 50 on Fedora 45, Wayland".
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      description: Leave out what you didn't try.
+      options:
+        - label: It builds and starts
+        - label: The window can be moved, resized, maximized and closed
+        - label: Text is easy to read, in light and in dark
+        - label: What is behind the window shows through, blurred
+        - label: A conversation with a model
+        - label: Notifications
+        - label: The computer stays awake while an agent works
+  - type: textarea
+    id: notes
+    attributes:
+      label: What looked or worked wrong?
+      description: A picture helps. Look at it for names, folders and addresses first.
+  - type: input
+    id: ai
+    attributes:
+      label: AI tools
+      description: If one helped you to write this, say which. That is fine, we just like to know.

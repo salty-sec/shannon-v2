@@ -17,7 +17,9 @@ walks through building it from source on Linux.
 
   On Fedora, `webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel` and the "C Development
   Tools and Libraries" group; on Arch, `webkit2gtk-4.1 base-devel openssl libappindicator-gtk3 librsvg`.
-- **Betty**, the agent Shannon drives, built from its own repository and on your `PATH` (or at `~/.local/bin/betty`).
+- **[Betty](https://github.com/salty-sec/betty)**, the program that runs Shannon's agents, built from its own repository.
+  Shannon finds it on your `PATH`, in `~/.local/bin` and in `~/.cargo/bin`, or where `SHANNON_BETTY` says. It has to be
+  new enough to know `betty profiles --json`.
   For a swarm agent on another computer, Betty must be installed there too, with the profile the agent uses in
   `~/.config/betty/profiles/` on that computer.
 
@@ -37,7 +39,12 @@ packages you would install:
 npm run tauri build
 ```
 
-The `.deb` and the AppImage end up under `src-tauri/target/release/bundle/`.
+The `.deb` and the AppImage end up under `src-tauri/target/release/bundle/`. On Debian and Ubuntu, install the first with
+`sudo apt install ./src-tauri/target/release/bundle/deb/Shannon_0.1.0_amd64.deb`, and Shannon is in your applications menu.
+`npm run tauri build -- --bundles deb` makes only that one. The AppImage is one file that runs on most distributions; the
+first time, making it downloads a few tools from GitHub.
+
+`shannon serve` runs Shannon without a window, for a computer that only your phone talks to ([docs/phone.md](docs/phone.md)).
 
 ## Building the phone app
 
@@ -126,6 +133,9 @@ for `ssh` plays that one) and its model.
 
 To work on the interface alone, run `npx vite` and open `http://127.0.0.1:1420` in a browser: outside the app it shows
 made-up conversations and a made-up swarm (`src/demo.ts`).
+
+The picture at the top of the README is drawn by a script, from the same companions the app shows. After changing one of
+them, `python3 dev/banner.py` draws it again.
 
 ## Running a swarm without the window
 

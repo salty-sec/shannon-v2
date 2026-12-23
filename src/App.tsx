@@ -311,7 +311,7 @@ export default function App() {
     list.push(
       { id: 'settings', group: 'Shannon', title: 'Settings', keys: ['Ctrl', ','], icon: <IconGear size={15} />, keywords: 'preferences options', run: () => openSettings('look') },
       { id: 'you', group: 'Shannon', title: 'You and your voice', icon: <IconMic size={15} />, keywords: 'name called microphone speech dictate talk', run: () => openSettings('you') },
-      { id: 'guide', group: 'Shannon', title: 'Guide', icon: <IconNote size={15} />, keywords: 'help docs manual how documentation model server swarm crash', run: () => openGuide('servers') },
+      { id: 'guide', group: 'Shannon', title: 'Guide', icon: <IconNote size={15} />, keywords: 'help docs manual how documentation start model server swarm crash', run: () => openGuide('guide') },
       { id: 'computers', group: 'Shannon', title: 'Computers and models', icon: <IconGear size={15} />, keywords: 'ssh add machine server', run: () => openSettings('computers') },
       { id: 'phone', group: 'Shannon', title: 'Your phone', icon: <IconPhone size={15} />, keywords: 'android pair link vpn', run: () => openSettings('phone') },
       { id: 'sidebar', group: 'Shannon', title: ui.sidebar.get() ? 'Hide the sidebar' : 'Show the sidebar', keys: ['Ctrl', 'B'], icon: <IconSidebar size={15} />, run: () => ui.sidebar.set(!ui.sidebar.get()) },

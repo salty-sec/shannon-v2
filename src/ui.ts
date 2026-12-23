@@ -17,7 +17,7 @@ export const ui = {
 }
 
 /** The guide (docs/), open at a page and a heading in it. */
-export type GuidePage = 'servers' | 'swarm'
+export type GuidePage = 'guide' | 'servers' | 'swarm'
 export const guide = store<{ page: GuidePage; section?: string } | null>(null)
 export const openGuide = (page: GuidePage, section?: string) => guide.set({ page, section })
 

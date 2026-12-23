@@ -87,5 +87,8 @@ export function pick(profiles: Profile[], wanted?: string): Profile | undefined 
 export const profileHint = (p: Profile) =>
   [p.context ? `${Math.round(p.context / 1024)}K context` : '', p.vision ? 'sees pictures' : '', p.up === true ? 'running' : p.up === false ? 'not running' : 'online service'].filter(Boolean).join(' · ')
 
+/** Whether a computer answered, but has no Betty. The words are its shell's: "betty: not found", "no such file". */
+export const lacksBetty = (s?: MachineStatus) => s?.state === 'away' && /betty\S*: (command )?not found|not found: \S*betty|betty\S*: no such file/i.test(s.error ?? '')
+
 /** The profiles worth offering: the person's own, and built-in ones whose server answers. */
 export const worthShowing = (all: Profile[], keep?: string) => all.filter((p) => p.source !== 'built in' || p.up || p.name === keep)

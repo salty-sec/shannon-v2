@@ -6,13 +6,15 @@ what comes back and puts it together. They talk through a **message board** that
 
 ## Setting one up
 
+![Three agents being set up, each with its name, role, computer, model and folder](images/setup.webp)
+
 Open **Swarm** in the sidebar. Each card is one agent:
 
 - **Name**: what you and the others call it, such as "Ada". Shannon suggests the computer's name; press the pencil to give
   it another.
 - **Role**: exactly one coordinator; the rest are workers.
 - **Computer**: empty for this computer, or an SSH destination such as `me@workstation` or a name from
-  `~/.ssh/config`. Betty must be installed there (on the `PATH`, or in `~/.local/bin`).
+  `~/.ssh/config`. Betty must be installed there (on the `PATH`, in `~/.local/bin` or in `~/.cargo/bin`).
 - **Model**: one of Betty's profiles on that computer. Under it you see how the model is doing: **Running**, **Will
   start** (it is off, and Shannon starts it with the team), or **Off** with a **Set up** button, when nobody has said how
   it is started yet.
@@ -157,6 +159,8 @@ coordinator's to you. It appears on the board, and the next message back to that
 taken as the answer.
 
 ## Watching
+
+![A swarm at work: the agents at the top, then their tasks, their files and the message board](images/swarm.webp)
 
 - **Agents.** Each has a card with its status, its computer and model, a ring showing how full its context is, its
   reading and writing speeds, the task it is on and what it is doing right now. Click a card to open that agent's whole
