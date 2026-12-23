@@ -148,6 +148,50 @@ Ctrl+\ shows and hides the panel beside the conversation. It has four pages:
 - **Preview**: the web page it is building, live, also when it is built on another computer. You can type the address of
   a server you run, such as `localhost:3000`.
 
+## More tools
+
+![Settings, Tools: two servers that are already there, and below them the registry with a search box](images/tools.webp)
+
+Your agents can read and change files and run commands. For more than that, there are thousands of small programs and
+services that give a model extra tools: to use a browser, ask a database, or look something up in a service you pay for.
+They all speak one open standard, MCP, so they are called MCP servers. Many of them are listed in a public place, the
+[official MCP registry](https://registry.modelcontextprotocol.io), and you can add them from there:
+
+1. Open **Settings**, then **Tools**. If you have more than one computer, choose the one that shall have the tools.
+2. Type a word that would be in the name, such as `github`, or press one of the words below the box. The registry looks
+   only at names, so try another word if nothing fits.
+3. Click a server. You see who published it, what it will run or where it will send things, and boxes for what it needs,
+   such as a key for the service.
+4. Fill them in and press **Add**. Shannon tries it at once, and shows the tools it has, or what went wrong.
+
+![A server's own page, in the light theme: what it needs, a warning to check it first, and the command it runs](images/tools-add.webp)
+
+New conversations on that computer have the tools, and so do agents that join a swarm there. Conversations that are open
+already keep what they started with. On the same page you can switch a server off, try it again, or remove it.
+
+**Check a server before you add it.** Anybody can publish in the registry, and nobody checks what a server does. The
+registry vouches only that the publisher owns the name: `io.github.someone/weather` comes from *someone* on GitHub, and
+that says nothing about whether you can trust them. A server that runs on your computer runs as you, outside the sandbox.
+One that is a service gets whatever a model sends to it. Look at its source, and prefer the one that the service's own
+makers publish.
+
+In a conversation, the model asks before it uses such a tool, unless the server says that the tool only reads. Agents in
+a swarm don't stop to ask, so give a swarm's computers only tools that you'd let it use alone.
+
+A few things that are good to know:
+
+- **Keys** go into a file that only you can read, on the computer that uses them. Agents can't open it, except in
+  full access, and Shannon never shows a key again. When you remove a server, its keys are deleted too.
+- **Some servers can't be used yet**, and say why, such as those packed for other desktop apps and those that only speak
+  an older version of the standard. A service that wants you to sign in on a web page can be added, but works only if it
+  takes a key as well.
+- **It stays at the version you looked at.** To change to a newer one, remove the server and add it again.
+- **Many need a program to start them**: Node.js for some, `uv` for others, or Docker. The page says so when it is missing.
+- **It needs a Betty that has `betty mcp add`**, on each computer. If a computer's Betty is older, the page tells you.
+- **The registry is asked by Betty**, on the computer you chose, when you open this page. It gets the words you search
+  for, and sees your internet address, as any web page does. [Betty's page about MCP](https://github.com/salty-sec/betty/blob/main/docs/mcp.md) says
+  how to use another registry instead, how to add a server that isn't in any, and how to do all of this in a terminal.
+
 ## More computers
 
 Shannon can work on any Linux computer that you reach over SSH.
@@ -218,13 +262,15 @@ Tell Shannon your name in **You and your voice**, and the models will use it.
 
 ## Where things are kept
 
-Everything stays on your computers. Shannon sends nothing to us or to anybody else; there is no account and nothing is
-counted.
+Everything stays on your computers. Shannon sends nothing to us; there is no account and nothing is counted. The one place
+it asks by itself is the registry on the **Tools** page, and only when you open that page. The tools you add there may
+send things to the services they are for.
 
 | What | Where |
 | --- | --- |
 | Shannon's settings and your team | `~/.config/shannon-v2/` |
 | Your models | `~/.config/betty/profiles/`, on the computer that uses them |
+| The tools you added | `~/.config/betty/settings.toml`, and their keys in `keys.toml` beside it, on the computer that uses them |
 | Conversations | With Betty, on the computer where they took place |
 
 ## When something doesn't work

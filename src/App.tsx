@@ -15,7 +15,7 @@ import { Settings } from './components/Settings'
 import { Sidebar, type SavedHere } from './components/Sidebar'
 import { Swarm } from './components/Swarm'
 import { Edges, TitleBar } from './components/TitleBar'
-import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconSidebar, IconSwarm, IconX } from './components/icons'
+import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconPlug, IconSidebar, IconSwarm, IconX } from './components/icons'
 import { ago, titleOf } from './format'
 import { followAwake, look, machines, pick } from './machines'
 import { changeLook, machineName, settings } from './settings'
@@ -313,6 +313,7 @@ export default function App() {
       { id: 'you', group: 'Shannon', title: 'You and your voice', icon: <IconMic size={15} />, keywords: 'name called microphone speech dictate talk', run: () => openSettings('you') },
       { id: 'guide', group: 'Shannon', title: 'Guide', icon: <IconNote size={15} />, keywords: 'help docs manual how documentation start model server swarm crash', run: () => openGuide('guide') },
       { id: 'computers', group: 'Shannon', title: 'Computers and models', icon: <IconGear size={15} />, keywords: 'ssh add machine server', run: () => openSettings('computers') },
+      { id: 'tools', group: 'Shannon', title: 'Add tools', hint: 'MCP servers', icon: <IconPlug size={15} />, keywords: 'mcp server registry plugin connector extension', run: () => openSettings('tools') },
       { id: 'phone', group: 'Shannon', title: 'Your phone', icon: <IconPhone size={15} />, keywords: 'android pair link vpn', run: () => openSettings('phone') },
       { id: 'sidebar', group: 'Shannon', title: ui.sidebar.get() ? 'Hide the sidebar' : 'Show the sidebar', keys: ['Ctrl', 'B'], icon: <IconSidebar size={15} />, run: () => ui.sidebar.set(!ui.sidebar.get()) },
     )

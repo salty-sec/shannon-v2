@@ -9,7 +9,7 @@ use crate::{
     link::{self, Link},
     machines,
     preview::{self, Place},
-    store, swarm, voice,
+    store, swarm, tools, voice,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -55,6 +55,40 @@ async fn model_server_setup(
     stop: String,
 ) -> Result<String, String> {
     machines::set_server(on(&host), &profile, &start, &stop).await
+}
+
+/// The MCP servers in a computer's Betty settings.
+#[tauri::command]
+async fn tool_servers(host: Option<String>) -> Result<Value, String> {
+    tools::list(on(&host)).await
+}
+
+/// Look for MCP servers in the registry.
+#[tauri::command]
+async fn tool_search(
+    host: Option<String>,
+    words: String,
+    after: Option<String>,
+) -> Result<Value, String> {
+    tools::search(on(&host), &words, after.as_deref()).await
+}
+
+/// Add an MCP server from the registry to a computer's Betty settings.
+#[tauri::command]
+async fn tool_add(host: Option<String>, adding: tools::Adding) -> Result<Value, String> {
+    tools::add(on(&host), &adding).await
+}
+
+/// Start an MCP server, or connect to it, to see which tools it has.
+#[tauri::command]
+async fn tool_try(host: Option<String>, name: String) -> Result<Value, String> {
+    tools::try_out(on(&host), &name).await
+}
+
+/// Switch an MCP server on or off, or remove it.
+#[tauri::command]
+async fn tool_change(host: Option<String>, name: String, how: String) -> Result<(), String> {
+    tools::change(on(&host), &name, &how).await
 }
 
 /// The conversations Betty has saved on a computer, newest first.
@@ -501,6 +535,11 @@ pub fn run() {
             machine_status,
             model_server,
             model_server_setup,
+            tool_servers,
+            tool_search,
+            tool_add,
+            tool_try,
+            tool_change,
             saved_sessions,
             saved_session,
             folder,

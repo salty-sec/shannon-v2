@@ -126,6 +126,20 @@ export function startDemo() {
   mockIPC(answer(), { shouldMockEvents: true })
 }
 
+// ── Tools: made-up servers, in the form the registry's have ───────────────────
+const input = (id: string, description: string, more: Any = {}): Any => ({ id, description, required: false, secret: false, default: '', placeholder: '', choices: [], kind: 'text', many: false, ...more })
+const way = (number: number, more: Any): Any => ({ number, online: false, source: 'npm', runs: '', needs: 'npx', missing: false, comes_with: '', why_not: '', notes: [], inputs: [], ...more })
+const entry = (name: string, title: string, description: string, ways: Any[], more: Any = {}): Any => ({ name, title, description, version: '1.4.0', status: 'active', status_message: '', repository: `https://example.com/${name.split('/')[1]}`, website: '', published: '2026-11-02T10:00:00Z', ways, usable: ways.some((w) => !w.why_not), added: null, short: name.split('/')[1].replace(/-?(mcp|server)-?/g, '') || 'server', ...more })
+const REGISTRY: Any[] = [
+  entry('io.github.lighthouse-labs/browser-mcp', 'Lighthouse Browser', 'Open pages in a real browser, click, type and take pictures.', [way(1, { runs: 'npx -y @lighthouse-labs/browser-mcp@1.4.0 --profile <profile>', inputs: [input('profile', 'A folder for its cookies and logins', { kind: 'path', placeholder: '/home/you/browser' }), input('window', 'Show the browser while it works', { kind: 'switch' })] })]),
+  entry('com.example.tidewater/tides', 'Tidewater', 'Tides, wind and weather for any harbour in the world.', [way(1, { online: true, source: 'mcp.tidewater.example.com', runs: 'https://mcp.tidewater.example.com/mcp', needs: '', inputs: [input('Authorization', 'Your key, from your account page', { required: true, secret: true })] }), way(2, { source: 'PyPI', needs: 'uvx', runs: 'uvx tidewater-mcp@1.4.0', inputs: [input('TIDEWATER_KEY', 'Your key, from your account page', { required: true, secret: true }), input('UNITS', 'What to measure in', { choices: ['metric', 'imperial'], default: 'metric' })] })]),
+  entry('io.github.someone/postgres-notebook', 'Postgres Notebook', 'Ask a Postgres database questions, without changing anything in it.', [way(1, { source: 'PyPI', needs: 'uvx', runs: 'uvx postgres-notebook@1.4.0', inputs: [input('DATABASE_URL', 'Where the database is, and how to sign in', { required: true, secret: true, placeholder: 'postgres://…' })] })]),
+  entry('io.github.paperboat/filesystem', 'Paperboat Files', 'Read and search the folders that you name.', [way(1, { runs: 'npx -y @paperboat/filesystem@1.4.0 <folders>', inputs: [input('folders', 'The folders it may read', { required: true, kind: 'path', many: true })] })]),
+  entry('org.example.papers/docs-search', 'Papers', 'Search scientific papers, and fetch their text.', [way(1, { online: true, source: 'papers.example.org', runs: 'https://papers.example.org/mcp', needs: '' })]),
+  entry('io.github.someone/desk-notes', 'Desk Notes', 'Look things up in your notes, and add to them.', [way(1, { source: 'a bundle', needs: '', why_not: 'It comes as a bundle made for other desktop apps, which Betty can’t open.' })]),
+]
+const toolServers: Record<string, Any[]> = { '': [{ name: 'papers', from: 'org.example.papers/docs-search', online: true, runs: 'papers.example.org', on: true, missing: false }] }
+
 /** What the made-up back end says to each command. The phone's demo (src/phone/demo.ts) asks it too. */
 export function answer(): (cmd: string, args: any) => Promise<unknown> {
   const kept: Any = { settings: { machines: MACHINES, you: 'Sam', voice: { url: 'http://127.0.0.1:8098', start: '', stop: '', model: '' } } }
@@ -143,6 +157,26 @@ export function answer(): (cmd: string, args: any) => Promise<unknown> {
       case 'model_server_setup':
         of(args).server = { start: true, stop: true, start_command: args.start, stop_command: args.stop }
         return 'Saved.'
+      case 'tool_servers':
+        return { servers: [...(toolServers[args.host ?? ''] ?? [])], file: '~/.config/betty/settings.toml', registry: '' }
+      case 'tool_search':
+        await sleep(400)
+        return { servers: REGISTRY.filter((e) => `${e.name} ${e.title}`.toLowerCase().includes(args.words.toLowerCase())), next: null, old: false }
+      case 'tool_add': {
+        await sleep(300)
+        const e = REGISTRY.find((x) => x.name === args.adding.name)!
+        const w = e.ways.find((x: Any) => x.number === args.adding.way)
+        ;(toolServers[args.host ?? ''] ??= []).push({ name: args.adding.called, from: e.name, online: w.online, runs: w.online ? w.source : w.runs, on: true, missing: false })
+        return { name: args.adding.called }
+      }
+      case 'tool_try':
+        await sleep(2500)
+        return { ok: true, tools: [{ name: 'find_harbour', description: 'Look up a harbour by its name, or the nearest one to a place.', reads: true }, { name: 'next_tides', description: 'High and low water at a harbour for the next days.', reads: true }, { name: 'set_alert', description: 'Send you a message before a tide or a storm.', reads: false }] }
+      case 'tool_change': {
+        const all = toolServers[args.host ?? ''] ?? []
+        toolServers[args.host ?? ''] = args.how === 'remove' ? all.filter((x) => x.name !== args.name) : all.map((x) => (x.name === args.name ? { ...x, on: args.how === 'on' } : x))
+        return null
+      }
       case 'saved_sessions':
         return args.host ? [] : SAVED
       case 'saved_session':

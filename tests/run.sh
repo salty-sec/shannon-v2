@@ -5,13 +5,14 @@
 #   tests/run.sh                     everything, each part in a window of its own, at once
 #   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping), voice, files
 #                                    (a sound handed from one agent to another), recovery (a swarm whose models are off,
-#                                    then one that crashes, and one that hangs), or away (an agent, its computer and its
-#                                    model that go away and come back)
+#                                    then one that crashes, and one that hangs), away (an agent, its computer and its
+#                                    model that go away and come back), or tools (MCP servers from a registry, added here
+#                                    and on another computer)
 #   PICTURES=folder tests/run.sh     with pictures of the screens
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files recovery away)
+parts=(names servers voice files recovery away tools)
 
 if [ $# = 0 ]; then
     pids=()
@@ -55,7 +56,7 @@ cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
   {"name": "lead", "role": "coordinator", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/lead", "model": ""},
   {"name": "helper", "role": "worker", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/helper", "model": ""}]}
 JSON
-if [ "$1" = recovery ] || [ "$1" = away ]; then
+if [ "$1" = recovery ] || [ "$1" = away ] || [ "$1" = tools ]; then
     # Another computer (tests/bin/ssh), with a model of its own, and one here that nobody has said how to start.
     mkdir -p "$work/there/.local/bin"
     ln -s "$(command -v "${SHANNON_BETTY:-betty}")" "$work/there/.local/bin/betty"
@@ -72,6 +73,12 @@ JSON
   {"name": "helper", "role": "worker", "host": "you@there", "machine": "There", "profile": "far", "workdir": "~/helper", "model": ""},
   {"name": "late", "role": "worker", "host": "", "machine": "Here", "profile": "late", "workdir": "$work/late", "model": ""}]}
 JSON
+fi
+if [ "$1" = tools ]; then
+    python3 "$here/standin.py" $far & # the registry
+    for settings in "$XDG_CONFIG_HOME/betty" "$work/there/.config/betty"; do
+        printf '# Mine\n[mcp]\nregistry = "http://127.0.0.1:%s"\n' $far > "$settings/settings.toml"
+    done
 fi
 if [ "$1" = away ]; then
     # With the phone link on, agents can send files to a phone.
@@ -94,6 +101,13 @@ if [ "$1" = away ]; then
     echo "[selftest] PASS both computers were asked to stay awake"
     cmp "$work/there/helper/report.bin" "$XDG_STATE_HOME"/shannon-v2/outbox/*/file || { echo "FAIL the file for the phone"; exit 1; }
     echo "[selftest] PASS the file for the phone is the file that was sent, byte for byte"
+fi
+if [ "$1" = tools ]; then
+    keys=$work/there/.config/betty/keys.toml
+    grep -q 'open sesame' "$keys" && [ "$(stat -c %a "$keys")" = 600 ] || { echo "FAIL the key on the other computer"; exit 1; }
+    ! grep -q 'open sesame' "$work/there/.config/betty/settings.toml" || { echo "FAIL the key is in the settings"; exit 1; }
+    [ "$(cat "$XDG_CONFIG_HOME/betty/settings.toml")" = "$(printf '# Mine\n[mcp]\nregistry = "http://127.0.0.1:%s"' $far)" ] || { echo "FAIL the settings here aren't as they were"; exit 1; }
+    echo "[selftest] PASS the key is in a file of its own there, and the settings here are as they were"
 fi
 # What Shannon started, it stops: its speech server.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
