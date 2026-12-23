@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.shannon" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- What shows behind the system's bars, and before the page has loaded. -->
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

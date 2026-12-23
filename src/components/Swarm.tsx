@@ -26,7 +26,7 @@ import { Markdown, Transcript } from './Transcript'
 
 export type { SwarmView } from '../team'
 
-const STATUS: Record<string, string> = { starting: 'starting', idle: 'free', working: 'working', recovering: 'coming back', stalled: 'stalled', down: 'down', error: 'in trouble', stopped: 'stopped' }
+export const STATUS: Record<string, string> = { starting: 'starting', idle: 'free', working: 'working', recovering: 'coming back', stalled: 'stalled', down: 'down', error: 'in trouble', stopped: 'stopped' }
 
 /** What the board says about an agent, as a sentence: "its model isn’t running" becomes "Its model isn’t running." */
 const sentence = (s: string) => s && s[0].toUpperCase() + s.slice(1).replace(/[.…]?$/, (end) => end || '.')
@@ -82,7 +82,7 @@ const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who,
 })
 
 /** The wire under the cards: a light runs from whoever sent the newest message to whoever it's for. */
-function Wire({ names, messages }: { names: string[]; messages: BoardMessage[] }) {
+export function Wire({ names, messages }: { names: string[]; messages: BoardMessage[] }) {
   const seen = useRef(messages[messages.length - 1]?.id ?? 0)
   const [lights, setLights] = useState<{ key: string; from: number; to: number; who: string }[]>([])
   const place = (name: string) => (name === 'person' ? 0 : ((names.indexOf(name) + 0.5) / names.length) * 100)
@@ -107,7 +107,7 @@ function Wire({ names, messages }: { names: string[]; messages: BoardMessage[] }
   )
 }
 
-const Message = memo(function Message({ m, names, who, answer }: { m: BoardMessage; names: string[]; who: Naming; answer?: { options: string[]; onPick: (t: string) => void } }) {
+export const Message = memo(function Message({ m, names, who, answer }: { m: BoardMessage; names: string[]; who: Naming; answer?: { options: string[]; onPick: (t: string) => void } }) {
   const [open, setOpen] = useState(false)
   // The board posts an agent's last words for it when it forgot to (src-tauri/src/swarm.rs).
   const text = m.text.replace(/\n*\(posted for [^\n]+, which ended its turn without posting\)\s*$/, '')
@@ -135,7 +135,7 @@ const Message = memo(function Message({ m, names, who, answer }: { m: BoardMessa
 
 const COLUMNS: [string, BoardTask['status'][]][] = [['Under way', ['doing', 'blocked']], ['To do', ['todo']], ['Done', ['done']]]
 
-function Tasks({ tasks, names, who }: { tasks: BoardTask[]; names: string[]; who: Naming }) {
+export function Tasks({ tasks, names, who }: { tasks: BoardTask[]; names: string[]; who: Naming }) {
   // The clocks on what's under way.
   const [, tick] = useState(0)
   const going = tasks.some((t) => t.status === 'doing')
@@ -173,7 +173,7 @@ function Tasks({ tasks, names, who }: { tasks: BoardTask[]; names: string[]; who
   )
 }
 
-/** The most of a file's text that is shown (FILE_SHOWN in lib.rs). */
+/** The most of a file's text that is shown (FILE_SHOWN in hub.rs). */
 const SHOWN = 1_000_000
 
 function FileViewer({ file, onClose }: { file: BoardFile; onClose: () => void }) {

@@ -503,9 +503,13 @@ mod tests {
         assert!(address(&c("")).is_err() && address(&c("-o x")).is_err());
     }
 
+    /// Both servers write to the one log Shannon keeps, so these take turns.
+    static LOG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// A server that isn't running is started with its command, once, and ended with Shannon.
     #[tokio::test]
     async fn starts_the_server_and_ends_it() {
+        let _turn = LOG.lock().await;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -535,6 +539,7 @@ mod tests {
 
     #[tokio::test]
     async fn says_why_the_server_didnt_start() {
+        let _turn = LOG.lock().await;
         let c = VoiceConfig {
             url: "http://127.0.0.1:9".into(),
             start: "echo no such model >&2; exit 3".into(),

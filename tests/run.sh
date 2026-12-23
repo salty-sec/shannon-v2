@@ -73,6 +73,12 @@ JSON
   {"name": "late", "role": "worker", "host": "", "machine": "Here", "profile": "late", "workdir": "$work/late", "model": ""}]}
 JSON
 fi
+if [ "$1" = away ]; then
+    # With the phone link on, agents can send files to a phone.
+    echo "{\"enabled\": true, \"bind\": \"127.0.0.1\", \"port\": $((port + 6))}" > "$XDG_CONFIG_HOME/shannon-v2/phone-link.json"
+    mkdir -p "$work/there/helper"
+    head -c 300000 /dev/urandom > "$work/there/helper/report.bin"
+fi
 cat > "$XDG_CONFIG_HOME/shannon-v2/selftest.json" << JSON
 {"model": "Stand-in One", "folder": "$work/folder", "swarmTask": "", "pictures": "${PICTURES:-}",
  "speech": {"url": "http://127.0.0.1:$speech", "start": "exec python3 '$here/standin.py' $speech", "stop": "", "model": ""},
@@ -81,6 +87,10 @@ JSON
 python3 "$here/handover.py" make "$work/helper/high"
 PATH=$here/bin:$PATH SHANNON_SELFTEST=$1 "${SHANNON:-../src-tauri/target/debug/shannon}"
 if [ "$1" = files ]; then python3 "$here/handover.py" same "$work/helper/high" "$work/lead/high"; fi
+if [ "$1" = away ]; then
+    cmp "$work/there/helper/report.bin" "$XDG_STATE_HOME"/shannon-v2/outbox/*/file || { echo "FAIL the file for the phone"; exit 1; }
+    echo "[selftest] PASS the file for the phone is the file that was sent, byte for byte"
+fi
 # What Shannon started, it stops: its speech server.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     curl -s -o /dev/null -m 1 "http://127.0.0.1:$speech/health" || exit 0

@@ -113,7 +113,7 @@ pub async fn open_way_back(host: &str, port: u16) -> Result<u16, String> {
     picked.filter(|_| out.status.success()).ok_or_else(|| {
         let why = String::from_utf8_lossy(&out.stderr);
         format!(
-            "its SSH server doesn't let it reach the board ({})",
+            "its SSH server doesn't let it reach Shannon ({})",
             why.trim().lines().last().unwrap_or("no port forwarded")
         )
     })

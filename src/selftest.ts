@@ -472,6 +472,10 @@ export async function selftest(o: SelftestOptions, parts: string) {
     })
     await check('the coordinator hears that it is back, with the task it still has', /helper is back, and remembers [^;]*It carries on with \d+ \(lock once\)/.test(board()), words('.bm.system').at(-1))
 
+    // The way to send the person's phone a file is new with every connection, and works on this one too.
+    seen = await work('send report.bin', 1)
+    await check('after all that, it can still send a file to the phone', /Sent report\.bin \(300000 bytes\)/.test($('.tasks-pane')!.textContent ?? ''), seen)
+
     // A model that a person stopped isn't started behind their back, but is found when it runs again.
     byText('.side-item', 'Home')!.click()
     ;(await until('Stop', () => labelled('Stop Stand-in Far'), 0.5)).click()

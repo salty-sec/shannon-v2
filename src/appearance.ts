@@ -88,7 +88,7 @@ const GRAIN_ALPHA = 5
  * A faint grain over the lights behind the glass. A dark light spread across a whole window has only a few dozen
  * shades to step through, and each step shows as a ring; a random shade or two per pixel hides the steps.
  */
-function addGrain() {
+export function addGrain() {
   const ratio = window.devicePixelRatio || 1
   const side = Math.max(1, Math.round(GRAIN_TILE * ratio))
   const canvas = document.createElement('canvas')

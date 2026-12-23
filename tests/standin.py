@@ -7,7 +7,8 @@
 It answers chat completions the way the self-test needs. Asked anything in a conversation, it says who it was told it is
 working with. Woken as the coordinator of a swarm, it tells the person, on the board, what it read; when the message
 says "for NAME: ...", it gives NAME that task, and when it says "fetch FILE", it saves that board file in its folder.
-Woken with a task as a worker, it marks it done, first putting FILE on the board if the task is "hand over FILE". Told to
+Woken with a task as a worker, it marks it done, first putting FILE on the board if the task is "hand over FILE", or
+sending it to the person's phone if it is "send FILE". Told to
 "crash once" it does, partway through its reply; to "hang once", it says nothing any more; to "lose Betty once", it ends
 the Betty that asked (one on the other computer); to "unplug once" or "lock once", it takes the other computer off the
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
@@ -41,7 +42,7 @@ def think(body):
     if last["role"] == "tool":
         if text(last).startswith("Task "):
             return "That is done.", None, None
-        if text(last).startswith("Put "):
+        if text(last).startswith(("Put ", "Sent ")):
             return done([text(m) for m in messages if m["role"] == "user"][-1], text(last))
         return f"({text(last)[:200]})", None, None
     asked = text(last)
@@ -54,6 +55,9 @@ def think(body):
             file = re.search(r"\bhand over (\S+)", asked)
             if file:
                 return "", tool("board_put_file"), {"path": file[1], "name": file[1]}
+            file = re.search(r"\bsend (\S+)", asked)
+            if file and tool("send_file"):
+                return "", tool("send_file"), {"path": file[1]}
             time.sleep(2)
             return done(asked, "Made it, and checked it.")
         file = re.search(r"\bfetch (\S+)", asked)

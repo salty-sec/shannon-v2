@@ -9,14 +9,16 @@ import { change, changeLook, settings, type Glass, type Settings as All } from '
 import { chime } from '../sound'
 import { onEscape, openGuide, say, saying, ui } from '../ui'
 import { Buddy, COMPANIONS } from './Crew'
-import { IconBell, IconChat, IconComputer, IconInfo, IconKeyboard, IconMic, IconPalette, IconPlus, IconX, Logo } from './icons'
+import { IconBell, IconChat, IconComputer, IconInfo, IconKeyboard, IconMic, IconPalette, IconPhone, IconPlus, IconX, Logo } from './icons'
 import { VoiceStrip, useVoice } from './Mic'
+import { PhoneLink } from './PhoneLink'
 import { ServerSwitch, ServerTrouble } from './Servers'
 
 const SECTIONS: [string, string, typeof IconInfo][] = [
   ['look', 'Appearance', IconPalette],
   ['you', 'You and your voice', IconMic],
   ['computers', 'Computers and models', IconComputer],
+  ['phone', 'Phone', IconPhone],
   ['conversations', 'Conversations', IconChat],
   ['alerts', 'Sound and alerts', IconBell],
   ['shortcuts', 'Shortcuts', IconKeyboard],
@@ -196,6 +198,7 @@ export function Settings() {
             {at === 'look' && <Appearance s={s} />}
             {at === 'you' && <You s={s} />}
             {at === 'computers' && <Computers s={s} />}
+            {at === 'phone' && <PhoneLink>{(link, enable) => <Row name="Let my phone connect" what="Whenever Shannon is open"><Switch label="Let my phone connect" on={link.enabled} onChange={enable} /></Row>}</PhoneLink>}
             {at === 'conversations' && (
               <>
                 <Row name="The model’s thinking" what="Local models often think at length before they act"><Segmented label="Thinking" value={s.thinking} options={[['live', 'Show it live'], ['folded', 'Keep it folded'], ['hidden', 'Leave it out']]} onChange={(thinking) => change({ thinking })} /></Row>

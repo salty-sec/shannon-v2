@@ -68,7 +68,7 @@ async function conversation(s: string, request: string) {
 
 // ── The swarm ─────────────────────────────────────────────────────────────────
 type Any = Record<string, any>
-const NAMES: Record<string, string> = { lead: 'Ada', builder: 'Big Red', tester: 'Pip' }
+export const NAMES: Record<string, string> = { lead: 'Ada', builder: 'Big Red', tester: 'Pip' }
 function team() {
   const t = now()
   const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', since: t, why: '', needs: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
@@ -123,101 +123,103 @@ export function startDemo() {
   mockWindows('main')
   // Something like a desktop behind the see-through window.
   document.documentElement.style.background = 'radial-gradient(circle at 25% 80%, #2c6e63, transparent 45%), radial-gradient(circle at 80% 30%, #7b4b8a, transparent 50%), linear-gradient(130deg, #1c2b45, #3d5a78)'
+  mockIPC(answer(), { shouldMockEvents: true })
+}
+
+/** What the made-up back end says to each command. The phone's demo (src/phone/demo.ts) asks it too. */
+export function answer(): (cmd: string, args: any) => Promise<unknown> {
   const kept: Any = { settings: { machines: MACHINES, you: 'Sam', voice: { url: 'http://127.0.0.1:8098', start: '', stop: '', model: '' } } }
   const of = (args: any) => ((args.host ? THERE[args.host] : HERE) as Any[]).find((p) => p.name === args.profile)!
   const page = URL.createObjectURL(new Blob([PAGE], { type: 'text/html' })) + '#'
-  mockIPC(
-    async (cmd, args: any) => {
-      switch (cmd) {
-        case 'machine_status':
-          await sleep(300)
-          return args.host ? (THERE[args.host] ?? Promise.reject('No route to host')) : HERE
-        case 'model_server':
-          await sleep(1500)
-          of(args).up = args.action === 'start'
-          return args.action === 'start' ? 'It is running.' : 'Stopped.'
-        case 'model_server_setup':
-          of(args).server = { start: true, stop: true, start_command: args.start, stop_command: args.stop }
-          return 'Saved.'
-        case 'saved_sessions':
-          return args.host ? [] : SAVED
-        case 'saved_session':
-          return [{ session: { id: args.id, model: 'Gemma 4 27B', cwd: '/home/you/converter' } }, { t: 1, message: { role: 'user', content: [{ type: 'text', text: SAVED.find((s) => s.id === args.id)?.first }] } }, { t: 9, message: { role: 'assistant', text: 'Done: it is kept in `localStorage` and filled in when the page opens.', calls: [] } }, { t: 9, event: { type: 'step', n: 1, usage: { prompt_tokens: 5200, cached_tokens: 0, completion_tokens: 90, read_tps: 700, write_tps: 31 } } }, { t: 9, event: { type: 'turn_end', steps: 1, reason: 'done' } }]
-        case 'start_session': {
-          const id = 'demo-' + Math.random().toString(36).slice(2, 8)
-          setTimeout(() => ev(id, { type: 'ready', protocol: 1, session: id, model: HERE[0].display, cwd: '/home/you/converter', tools: Array(20).fill('t'), opening_tokens: 2412, context: 131072, efforts: ['low', 'medium', 'high'], effort: 'high' }), 200)
-          return id
-        }
-        case 'send': {
-          const m = args.message
-          if (m.type === 'request') setTimeout(() => conversation(args.session, m.text), 500)
-          if (m.type === 'approval') (void ev(args.session, { type: 'approval_given', id: m.id, allowed: m.answer !== 'no' }), answered?.())
-          if (m.type === 'command' && m.text.startsWith('/mode')) void ev(args.session, { type: 'mode_changed', mode: m.text.slice(6) })
-          if (m.type === 'command' && m.text.startsWith('/effort')) void ev(args.session, { type: 'effort_changed', effort: m.text.slice(8) })
-          return null
-        }
-        case 'swarm_state':
-          return null
-        case 'swarm_start':
-          swarm = team()
-          setTimeout(() => (void conversation('swarm:builder', 'New on the board for you: index.html, converting as you type'), play()), 400)
-          return swarm
-        case 'swarm_stop':
-          swarm = null
-          return null
-        case 'swarm_post':
-          return emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'person', to: args.to, text: args.text, kind: 'message' } })
-        case 'swarm_retry': {
-          const a = swarm?.agents.find((x) => x.name === args.id)
-          if (!a) return null
-          const show = (change: Any) => emit('swarm', { type: 'agent', agent: { ...Object.assign(a, change) } })
-          void show({ status: 'recovering', since: now(), detail: 'connecting to its computer' })
-          setTimeout(() => (void show({ status: 'idle', why: '' }), void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is back.`, kind: 'note' } })), 3000)
-          return null
-        }
-        case 'swarm_rename': {
-          const a = swarm?.agents.find((x) => x.name === args.id)
-          if (!a) return null
-          void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is now called ${args.called}.`, kind: 'system' } })
-          a.called = args.called
-          return emit('swarm', { type: 'agent', agent: { ...a } })
-        }
-        case 'voice_listen':
-          clearInterval(talking)
-          talking = window.setInterval(() => void emit('voice', { level: Math.max(0, 0.45 + 0.4 * Math.sin(Date.now() / 260) * Math.sin(Date.now() / 90)) }), 50)
-          return null
-        case 'voice_finish':
-          clearInterval(talking)
-          await sleep(900)
-          return 'Add a dark theme to the page, and remember which one I picked.'
-        case 'voice_forget':
-          clearInterval(talking)
-          return null
-        case 'voice_check':
-          return true
-        case 'swarm_file':
-          return args.name.endsWith('.html') ? PAGE.replace(/></g, '>\n<') : 'import sys\nfrom units import convert\n\n\ndef main(argv):\n    value, a, b = argv\n    print(f"{value} {a} = {convert(float(value), a, b):.4g} {b}")\n'
-        case 'preview_address':
-          return page
-        case 'glass':
-          return args.on
-        case 'folder':
-          return true
-        case 'desktop_dark':
-          return null
-        case 'about':
-          return { version: '0.2.0', betty: '~/.local/bin/betty', betty_version: 'betty 0.1.0', config: '~/.config/shannon-v2' }
-        case 'load_config':
-          return kept[args.name] ?? null
-        case 'save_config':
-          kept[args.name] = args.value
-          return null
-        case 'home':
-          return '/home/you'
-        default:
-          return null
+  return async (cmd, args: any) => {
+    switch (cmd) {
+      case 'machine_status':
+        await sleep(300)
+        return args.host ? (THERE[args.host] ?? Promise.reject('No route to host')) : HERE
+      case 'model_server':
+        await sleep(1500)
+        of(args).up = args.action === 'start'
+        return args.action === 'start' ? 'It is running.' : 'Stopped.'
+      case 'model_server_setup':
+        of(args).server = { start: true, stop: true, start_command: args.start, stop_command: args.stop }
+        return 'Saved.'
+      case 'saved_sessions':
+        return args.host ? [] : SAVED
+      case 'saved_session':
+        return [{ session: { id: args.id, model: 'Gemma 4 27B', cwd: '/home/you/converter' } }, { t: 1, message: { role: 'user', content: [{ type: 'text', text: SAVED.find((s) => s.id === args.id)?.first }] } }, { t: 9, message: { role: 'assistant', text: 'Done: it is kept in `localStorage` and filled in when the page opens.', calls: [] } }, { t: 9, event: { type: 'step', n: 1, usage: { prompt_tokens: 5200, cached_tokens: 0, completion_tokens: 90, read_tps: 700, write_tps: 31 } } }, { t: 9, event: { type: 'turn_end', steps: 1, reason: 'done' } }]
+      case 'start_session': {
+        const id = 'demo-' + Math.random().toString(36).slice(2, 8)
+        setTimeout(() => ev(id, { type: 'ready', protocol: 1, session: id, model: HERE[0].display, cwd: '/home/you/converter', tools: Array(20).fill('t'), opening_tokens: 2412, context: 131072, efforts: ['low', 'medium', 'high'], effort: 'high' }), 200)
+        return id
       }
-    },
-    { shouldMockEvents: true },
-  )
+      case 'send': {
+        const m = args.message
+        if (m.type === 'request') setTimeout(() => conversation(args.session, m.text), 500)
+        if (m.type === 'approval') (void ev(args.session, { type: 'approval_given', id: m.id, allowed: m.answer !== 'no' }), answered?.())
+        if (m.type === 'command' && m.text.startsWith('/mode')) void ev(args.session, { type: 'mode_changed', mode: m.text.slice(6) })
+        if (m.type === 'command' && m.text.startsWith('/effort')) void ev(args.session, { type: 'effort_changed', effort: m.text.slice(8) })
+        return null
+      }
+      case 'swarm_state':
+        return null
+      case 'swarm_start':
+        swarm = team()
+        setTimeout(() => (void conversation('swarm:builder', 'New on the board for you: index.html, converting as you type'), play()), 400)
+        return swarm
+      case 'swarm_stop':
+        swarm = null
+        return null
+      case 'swarm_post':
+        return emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'person', to: args.to, text: args.text, kind: 'message' } })
+      case 'swarm_retry': {
+        const a = swarm?.agents.find((x) => x.name === args.id)
+        if (!a) return null
+        const show = (change: Any) => emit('swarm', { type: 'agent', agent: { ...Object.assign(a, change) } })
+        void show({ status: 'recovering', since: now(), detail: 'connecting to its computer' })
+        setTimeout(() => (void show({ status: 'idle', why: '' }), void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is back.`, kind: 'note' } })), 3000)
+        return null
+      }
+      case 'swarm_rename': {
+        const a = swarm?.agents.find((x) => x.name === args.id)
+        if (!a) return null
+        void emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'board', to: 'person', text: `${a.called} is now called ${args.called}.`, kind: 'system' } })
+        a.called = args.called
+        return emit('swarm', { type: 'agent', agent: { ...a } })
+      }
+      case 'voice_listen':
+        clearInterval(talking)
+        talking = window.setInterval(() => void emit('voice', { level: Math.max(0, 0.45 + 0.4 * Math.sin(Date.now() / 260) * Math.sin(Date.now() / 90)) }), 50)
+        return null
+      case 'voice_finish':
+        clearInterval(talking)
+        await sleep(900)
+        return 'Add a dark theme to the page, and remember which one I picked.'
+      case 'voice_forget':
+        clearInterval(talking)
+        return null
+      case 'voice_check':
+        return true
+      case 'swarm_file':
+        return args.name.endsWith('.html') ? PAGE.replace(/></g, '>\n<') : 'import sys\nfrom units import convert\n\n\ndef main(argv):\n    value, a, b = argv\n    print(f"{value} {a} = {convert(float(value), a, b):.4g} {b}")\n'
+      case 'preview_address':
+        return page
+      case 'glass':
+        return args.on
+      case 'folder':
+        return true
+      case 'desktop_dark':
+        return null
+      case 'about':
+        return { version: '0.2.0', betty: '~/.local/bin/betty', betty_version: 'betty 0.1.0', config: '~/.config/shannon-v2' }
+      case 'load_config':
+        return kept[args.name] ?? null
+      case 'save_config':
+        kept[args.name] = args.value
+        return null
+      case 'home':
+        return '/home/you'
+      default:
+        return null
+    }
+  }
 }

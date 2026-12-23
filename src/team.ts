@@ -22,8 +22,13 @@ export const fromSnapshot = (s: BoardSnapshot): SwarmView => ({
   activity: s.activity ?? {},
 })
 
+/** Fold one of the swarm's events into the view. Applying one twice changes nothing. */
 export function swarmApply(v: SwarmView, e: SwarmEvent): SwarmView {
   switch (e.type) {
+    case 'started':
+      return fromSnapshot(e.snapshot)
+    case 'stopped':
+      return noSwarm
     case 'agent':
       return { ...v, agents: { ...v.agents, [e.agent.name]: e.agent } }
     case 'message':
@@ -32,8 +37,11 @@ export function swarmApply(v: SwarmView, e: SwarmEvent): SwarmView {
       return { ...v, tasks: { ...v.tasks, [e.task.id]: e.task } }
     case 'file':
       return { ...v, files: { ...v.files, [e.file.name]: e.file } }
-    case 'activity':
-      return { ...v, activity: { ...v.activity, [e.agent]: [...(v.activity[e.agent] ?? []), { ts: e.ts, what: e.what, text: e.text }].slice(-40) } }
+    case 'activity': {
+      const before = v.activity[e.agent] ?? []
+      if (before.some((a) => a.ts === e.ts && a.what === e.what)) return v
+      return { ...v, activity: { ...v.activity, [e.agent]: [...before, { ts: e.ts, what: e.what, text: e.text }].slice(-40) } }
+    }
   }
 }
 

@@ -13,6 +13,7 @@ use crate::{
     agent::{self, Agent, Launch, Output},
     board::{self, AgentInfo, Board, Emit, Message, Question},
     files::Folder,
+    outbox::{self, Outbox, Sender},
     ssh,
 };
 use recovery::{Care, Fail, Trouble};
@@ -118,6 +119,11 @@ tasks there.
 - Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
   whoever it goes to.";
 
+/// Added to both when the agents can send the person files.
+const SENDING: &str = "
+- When a finished file is something the person will want to keep (a report, a picture, an archive, a build), send it to
+  them with the send_file tool. Only the finished ones: work in progress stays on the board.";
+
 /// An agent while the swarm runs.
 struct Live {
     agent: Option<Agent>,
@@ -194,6 +200,8 @@ pub struct Swarm {
     /// Where each agent works: its computer (None: this one) and folder, for looking at its files.
     places: Mutex<HashMap<String, (Option<String>, String)>>,
     emit: Emit,
+    /// Where agents' files for the person go, when they can send any.
+    outbox: Option<Arc<Outbox>>,
     /// Set when the person stops the swarm: agents ending then are stopped, not down.
     stopping: std::sync::atomic::AtomicBool,
 }
@@ -224,7 +232,11 @@ fn id_for(name: &str, taken: &BTreeSet<String>) -> String {
 }
 
 impl Swarm {
-    pub async fn start(emit: Emit, config: SwarmConfig) -> Result<Arc<Swarm>, String> {
+    pub async fn start(
+        emit: Emit,
+        config: SwarmConfig,
+        outbox: Option<Arc<Outbox>>,
+    ) -> Result<Arc<Swarm>, String> {
         let coordinators: Vec<&AgentSpec> = config
             .agents
             .iter()
@@ -275,6 +287,7 @@ impl Swarm {
             places: Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
+            outbox,
         });
         let s = Arc::downgrade(&swarm);
         board.with_folders(Arc::new(move |id: &str| {
@@ -350,16 +363,38 @@ impl Swarm {
             l.stderr.clear();
             (l.spec.clone(), l.key.clone(), l.session.clone())
         };
-        let settings = |port: u16| {
-            format!("[mcp.servers.board]\nurl = \"http://127.0.0.1:{port}/mcp/{key}\"\n")
-        };
         let host = (!spec.host.trim().is_empty()).then(|| spec.host.trim().to_string());
+        // The tool that sends the person files, when there is one: its port here, and the agent's key to it.
+        let sending = match &self.outbox {
+            Some(o) => {
+                let from = Sender {
+                    from: spec.name.clone(),
+                    session: session_of(id),
+                    host: host.clone(),
+                    cwd: spec.workdir.clone(),
+                };
+                // The key it had before it went down is no use to anyone now.
+                o.close(&from.session);
+                Some((o.serve().await.map_err(plain)?, o.allow(from)))
+            }
+            None => None,
+        };
+        // What tells its Betty where the board and that tool are, at the ports it finds them.
+        let settings = |board: u16, outbox: Option<u16>| {
+            let mut said =
+                format!("[mcp.servers.board]\nurl = \"http://127.0.0.1:{board}/mcp/{key}\"\n");
+            if let (Some(port), Some((_, key))) = (outbox, &sending) {
+                said.push_str(&outbox::settings(port, key));
+            }
+            said
+        };
         let (settings_path, workdir) = match &host {
             None => {
                 let dir = agent::state_dir().join("swarm");
                 std::fs::create_dir_all(&dir).map_err(|e| plain(e.to_string()))?;
                 let path = dir.join(format!("{id}.toml"));
-                write_private(&path, &settings(self.port)).map_err(plain)?;
+                let text = settings(self.port, sending.as_ref().map(|(port, _)| *port));
+                write_private(&path, &text).map_err(plain)?;
                 let wd = agent::local_dir(&spec.workdir).display().to_string();
                 std::fs::create_dir_all(&wd)
                     .map_err(|e| plain(format!("couldn't make {wd}: {e}")))?;
@@ -377,6 +412,13 @@ impl Swarm {
                     Ok(port) => port,
                     Err(why) => return Err(gone(why).await),
                 };
+                let outbox = match &sending {
+                    Some((port, _)) => match ssh::open_way_back(h, *port).await {
+                        Ok(port) => Some(port),
+                        Err(why) => return Err(gone(why).await),
+                    },
+                    None => None,
+                };
                 let wd = agent::remote_dir(&spec.workdir);
                 let script = format!(
                     "d=\"$HOME/.local/state/shannon-v2/swarm\"; {}set -e; mkdir -p \"$d\" {wd}; umask 077; cat > \"$d/{id}.toml\"; \
@@ -384,7 +426,7 @@ impl Swarm {
                     recovery::end_leftover(id)
                 );
                 let limit = std::time::Duration::from_secs(60);
-                let input = settings(port);
+                let input = settings(port, outbox);
                 let out =
                     match agent::run_for(Some(h), &script, Some(input.as_bytes()), limit, !ask)
                         .await
@@ -408,7 +450,7 @@ impl Swarm {
             WORKER
         };
         let person = self.board.called("person");
-        let role = role
+        let mut role = role
             .replace("{name}", &self.board.called(id))
             .replace("{coordinator}", &self.board.called(&self.coordinator))
             .replace("{to_person}", &person)
@@ -420,6 +462,9 @@ impl Swarm {
                     format!("{person}, the person you work for,")
                 },
             );
+        if self.outbox.is_some() {
+            role.push_str(SENDING);
+        }
         let mut args = vec![
             "--yes".into(),
             "--start-server".into(),
@@ -1100,6 +1145,11 @@ impl Swarm {
             a.stop().await;
         }
         drop(agents);
+        if let Some(o) = &self.outbox {
+            for n in &names {
+                o.close(&session_of(n));
+            }
+        }
         if let Some(stop) = self.stop_server.lock().unwrap().take() {
             let _ = stop.send(());
         }
@@ -1117,7 +1167,7 @@ impl Swarm {
     }
 }
 
-fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
+pub fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
