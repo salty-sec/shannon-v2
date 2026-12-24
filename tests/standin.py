@@ -14,6 +14,9 @@ the Betty that asked (one on the other computer); to "unplug once" or "lock once
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
 it does the task. POSTed a recording, it says how long it is and whether there was sound in it.
 
+Asked for one of the pieces of work in WORK, it does them step by step with the tools named there, in a repository that
+tests/run.sh makes for the git part.
+
 It is an MCP registry as well (/v0.1/servers), with two servers: one that tests/bin/npx plays, and one nobody can use.
 """
 import array
@@ -32,10 +35,38 @@ port = int(sys.argv[1])
 pid_file = os.path.join(tempfile.gettempdir(), f"shannon-standin-{port}.pid")
 
 
+# Pieces of work for the git part: how the request begins, the calls to make, and what to say in the end.
+WORK = {
+    "Print the answer as JSON": (
+        [
+            ("bash", {"command": "sed -i 's/^    print(f\"{value:g} {a} = {answer:.3f} {b}\")$/    if \"--json\" in sys.argv:\\n        print(json.dumps({\"value\": answer, \"unit\": b}))\\n    else:\\n        print(f\"{value:g} {a} = {answer:.3f} {b}\")/; s/^import sys$/import json\\nimport sys/' convert.py && python3 convert.py 5 km mi --json"}),
+            ("write", {"path": "test_convert.py", "content": 'import json\nimport subprocess\nimport sys\n\n\ndef run(*words):\n    return subprocess.run([sys.executable, "convert.py", *words], capture_output=True, text=True).stdout\n\n\ndef test_json():\n    said = json.loads(run("5", "km", "mi", "--json"))\n    assert said["unit"] == "mi"\n    assert abs(said["value"] - 3.107) < 0.001\n'}),
+            ("git", {"command": "add -A && git commit -m 'Print the answer as JSON with --json'"}),
+            ("bash", {"command": "printf '\\n`--json` prints the answer as JSON.\\n' >> README.md"}),
+        ],
+        "`convert.py` takes `--json` now, and a test checks what it prints. The README says so too.",
+    ),
+    "Show four decimals": ([("bash", {"command": "sed -i 's/answer:.3f/answer:.4f/' convert.py && python3 convert.py 5 km mi"})], "It shows four decimals now."),
+    "Merge main into your branch": (
+        [
+            ("git", {"command": "merge main"}),
+            ("bash", {"command": "python3 - << 'EOF'\nimport re\ntext = open('convert.py').read()\ntext = re.sub(r'<<<<<<<.*?\\n(.*?)=======\\n.*?>>>>>>>[^\\n]*\\n', lambda m: m[1].replace('.3f', '.4f'), text, flags=re.S)\nopen('convert.py', 'w').write(text)\nEOF\npython3 convert.py 5 km mi && python3 convert.py 5 km mi --json"}),
+            ("git", {"command": "commit -a -m 'Merge main'"}),
+        ],
+        "Both are in: four decimals, and `--json`.",
+    ),
+}
+
+
 def think(body):
     """What the "model" says next: (text, tool name, tool arguments)."""
     messages = body["messages"]
     text = lambda m: m["content"] if isinstance(m["content"], str) else "".join(p.get("text", "") for p in m["content"] or [])
+    at = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    for begins, (calls, end) in WORK.items():
+        if text(messages[at]).startswith(begins):
+            made = sum(m["role"] == "tool" for m in messages[at:])
+            return ("", *calls[made]) if made < len(calls) else (end, None, None)
     system = "\n".join(text(m) for m in messages if m["role"] in ("system", "developer"))
     last = messages[-1]
     tools = [t["function"]["name"] for t in body.get("tools") or []]

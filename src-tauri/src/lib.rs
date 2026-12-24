@@ -31,6 +31,8 @@ mod phone;
 #[cfg(desktop)]
 pub mod preview;
 #[cfg(desktop)]
+pub mod repo;
+#[cfg(desktop)]
 pub mod ssh;
 #[cfg(desktop)]
 pub mod store;

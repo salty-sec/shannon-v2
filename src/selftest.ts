@@ -1,10 +1,11 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery, away and tools need no
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery, away, tools and git need no
 // real model: tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
-import type { VoiceConfig } from './api'
-import { settings } from './settings'
+import { api, type VoiceConfig } from './api'
+import { changeLook, settings } from './settings'
+import { ui } from './ui'
 
 const say = (line: string) => invoke('report', { line })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -85,6 +86,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.late && wants('recovery')) await recoveryPart(o.late)
     if (o.late && wants('away')) await awayPart()
     if (o.late && wants('tools')) await toolsPart()
+    if (o.late && wants('git')) await gitPart()
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
@@ -292,6 +294,99 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await until('the models', () => $$('.machine-model').length > 0, 0.5)
     if (labelled(`Start ${name}`)) labelled(`Start ${name}`)!.click()
     await until(`${name} to run`, () => labelled(`Stop ${name}`), 0.5)
+  }
+
+  /** The same screen in the dark and in the light. */
+  async function both(name: string) {
+    if (!o.pictures) return
+    const theme = settings.get().look.theme
+    for (const t of ['dark', 'light'] as const) {
+      changeLook({ theme: t })
+      await sleep(400)
+      await picture(`${name}-${t}`)
+    }
+    changeLook({ theme })
+    await sleep(200)
+  }
+
+  async function gitPart() {
+    const repo = `${o.folder}/converter`
+    const chip = () => $('.branch')?.textContent?.trim() ?? ''
+    const act = (name: string) => byText('.repo-act .btn', name) as HTMLButtonElement | undefined
+    const ask = async (text: string) => {
+      const turns = $$('.turn').length
+      fill(await until('the message box', () => $<HTMLTextAreaElement>('.composer textarea'), 0.2), text)
+      await sleep(100)
+      enter($('.composer textarea')!)
+      return () => until(`the end of "${text}"`, () => $$('.turn').length > turns, 1)
+    }
+    const allow = async (what: string) => (await until(`the question about ${what}`, () => byText('.ask.in-tool .btn', 'Allow'), 0.5)).click()
+
+    // A conversation in a worktree of its own.
+    await until('the models to be listed', () => $$('.pick').some((b) => b.title === 'The model'), 1)
+    $$('.pick').find((b) => b.title.startsWith('The folder'))!.click()
+    ;(await until('the folder menu', () => byText('.popup-menu button', 'Type a path'), 0.2)).click()
+    const path = await until('the folder box', () => $<HTMLInputElement>('input.path'), 0.2)
+    fill(path, repo)
+    path.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    const pick = await until('the branch', () => $$('.pick').find((b) => b.title === 'Where its changes go'), 0.3)
+    await check('the folder’s branch is shown', pick.textContent?.trim() === 'main', pick.textContent ?? '')
+    await choose('What it may do without asking', 'Accept edits')
+    const request = 'Print the answer as JSON when it is asked for with --json, and test it'
+    fill($<HTMLTextAreaElement>('.composer textarea')!, request)
+    pick.click()
+    await until('the choice', () => byText('.popup-menu button', 'Its own worktree'), 0.2)
+    await picture('where')
+    byText('.popup-menu button', 'Its own worktree')!.click()
+    await sleep(200)
+    if (!ui.panel.get()) ui.panel.set(true)
+    ui.tab.set('changes')
+    await ask(request).then((end) => end())
+    await until('its worktree in the header', () => /^print-answer-as-json-/.test(chip()), 0.3)
+    await until('its work', () => $$('.commits li').length === 1 && $$('.changed').length === 3 && $('.diff .add'), 0.3)
+    await check('it commits in its worktree without asking', !$('.ask.in-tool'), words('.commits li').join())
+    await check('the Changes tab has what commands changed too', /convert\.py/.test(words('.changed').join()) && /README\.md/.test(words('.changed').join()), words('.changed > button').join(' ; '))
+    await check('the folder itself is as it was', (await api.repoState('', repo)).state?.files.length === 0)
+    await both('worktree')
+
+    // Meanwhile, in the folder itself.
+    byText('.side-item', 'Home')!.click()
+    await choose('Where its changes go', 'main')
+    await ask('Show four decimals').then((end) => end())
+    await until('the change in the folder', () => chip() === 'main1' && act('Commit') && !act('Commit')!.disabled, 0.3)
+    await both('folder')
+    act('Commit')!.click()
+    await until('the commit', () => /Nothing to commit/.test($('.panel')?.textContent ?? ''), 0.3)
+    await check('it is committed', (await api.repoState('', repo)).state?.uncommitted === 0)
+
+    // Both changed the same line.
+    byText('.side-item.two', request.slice(0, 20))!.click()
+    ;(await until('the way to bring it in', () => act('Bring into main'), 0.3)).click()
+    await until('the conflict', () => $('.repo-stuck .btn'), 0.4)
+    await check('a conflict is said, and the folder is left alone', /convert\.py/.test($('.repo-stuck')!.textContent!) && (await api.repoState('', repo)).state?.uncommitted === 0, words('.repo-stuck').join())
+    await both('conflict')
+    $('.repo-stuck .btn')!.click()
+    // A merge isn't only saving, so it asks, even here.
+    await allow('the merge')
+    await until('it to be settled', () => /Both are in/.test(words('.md').join()), 1)
+    await until('its commits', () => $$('.commits li').length > 1, 0.4)
+    ;(await until('the way to bring it in', () => act('Bring into main') && !act('Bring into main')!.disabled && act('Bring into main'), 0.3)).click()
+    await until('it to be in', () => /Nothing changed yet/.test($('.panel')?.textContent ?? ''), 0.4)
+    await check('the work is in the folder', /The work is in main now/.test(words('.toast').join()), words('.toast').join())
+
+    // Done with it.
+    $('.repo-act .icon-btn')!.click()
+    ;(await until('the menu', () => byText('.popup-menu button', 'Delete the worktree'), 0.2)).click()
+    await until('the question', () => $('.modal'), 0.2)
+    await picture('delete')
+    byText('.modal .btn', 'Delete it')!.click()
+    await until('it to be gone', () => /The worktree is gone/.test(words('.toast').join()) && $('.home-in'), 0.4)
+    // It is among the saved ones, with its mark, and opens.
+    const row = await until('the saved conversation', () => $$('.side-list button.side-item.two').find((b) => b.textContent?.startsWith(request.slice(0, 20))), 0.5)
+    await check('the saved one is marked as having had a worktree', !!row.querySelector('.in-worktree'))
+    row.click()
+    await until('what was said', () => $$('.said').length > 1, 0.3)
+    await check('it opens without its worktree', true, `${$$('.said').length} requests`)
   }
 
   async function toolsPart() {

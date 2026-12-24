@@ -40,6 +40,8 @@ export interface Info {
   opening: number
   context: number
   efforts: string[]
+  /** The git worktree of its own that it works in, when it has one. */
+  worktree?: { name: string; branch: string; of: string; from?: string }
 }
 
 /** One call to the model, and what it cost. */
@@ -108,7 +110,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
     case 'ready':
       return {
         ...c,
-        info: { model: e.model, cwd: e.cwd, tools: e.tools ?? [], opening: e.opening_tokens ?? 0, context: e.context ?? 0, efforts: e.efforts ?? [] },
+        info: { model: e.model, cwd: e.cwd, tools: e.tools ?? [], opening: e.opening_tokens ?? 0, context: e.context ?? 0, efforts: e.efforts ?? [], worktree: e.worktree },
         used: c.used || e.opening_tokens || 0,
         effort: e.effort ?? c.effort,
         saved: e.session ?? c.saved,
@@ -243,7 +245,7 @@ export function fromLog(records: any[]): Conversation {
   const note = (text: string, more?: string) => items.push({ kind: 'notice', id: uid('n'), tone: 'info', text, more })
   for (const r of records) {
     if (r.session) {
-      c.info = { model: r.session.model ?? '', cwd: r.session.cwd ?? '', tools: [], opening: 0, context: 0, efforts: [] }
+      c.info = { model: r.session.model ?? '', cwd: r.session.cwd ?? '', tools: [], opening: 0, context: 0, efforts: [], worktree: r.session.worktree }
       c.saved = r.session.id
     } else if (r.message) {
       const m = r.message

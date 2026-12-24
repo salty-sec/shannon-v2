@@ -93,6 +93,7 @@ On the home screen, type what you want done. Under the message box you choose:
 | --- | --- |
 | **The computer** | Where the work happens: this one, or another you have added. |
 | **The folder** | The project to work in. The model can read elsewhere, but its commands can only write here. |
+| **Where its changes go** | For a folder in a git repository: into the folder itself, or into [a worktree of its own](#work-with-git). |
 | **The model** | Any that Betty knows on that computer. |
 | **What it may do** | How much it may do without asking you (see [Deciding what it may do](#deciding-what-it-may-do)). |
 | **How hard it thinks** | Only for models with levels of effort. |
@@ -144,9 +145,43 @@ Ctrl+\ shows and hides the panel beside the conversation. It has four pages:
 - **Tasks**: the model's own to-do list, with what it is on and what is done.
 - **Context**: how full the model's memory is, and what fills it. When it gets full, Betty replaces the older part with a
   summary by itself. **Compact now** does that early.
-- **Changes**: every file it changed, with the differences.
+- **Changes**: every file that changed, with the differences. In a git repository you also commit from here, and bring in
+  the work of a conversation that has [its own worktree](#work-with-git).
 - **Preview**: the web page it is building, live, also when it is built on another computer. You can type the address of
   a server you run, such as `localhost:3000`.
+
+## Work with git
+
+![A conversation in a worktree of its own: its branch in the header, and beside it the files it changed, its commit, and the button that brings the work in](images/worktree.webp)
+
+When the folder is in a git repository, Shannon shows the branch at the top of the conversation, and the **Changes** page
+shows what git sees. That includes what commands changed, and what you changed yourself.
+
+**Working in your folder.** Say what changed in a line, and press **Commit**. Or ask the model to: it can commit, make a
+branch, merge and push, and it asks you before each of those.
+
+**A worktree of its own.** On the home screen, the button with the branch's name lets you choose **Its own worktree**. The
+conversation then works in a copy of the project, on a new branch. Your folder stays as it is while it works, and several
+conversations can work on one project without getting in each other's way.
+
+- **Taking the work.** Look through **Changes** and press **Bring into main** (or whichever branch your folder is on).
+  Shannon commits what isn't committed yet, and merges the branch into yours. You can go on talking and bring in more later.
+- **When both sides changed the same lines**, nothing happens to your folder. Shannon lists the files, and **Ask it to
+  settle them** has the model merge your branch into its own. Then press **Bring into main** again.
+- **When you're done with it**, the **…** button beside it deletes the worktree and its branch. Shannon says first what
+  would be lost. A worktree in which nothing is left to bring in is removed by itself when the conversation ends.
+
+![Both sides changed the same line: the light theme, with the file named and a button that asks the model to settle it](images/conflict.webp)
+
+Good to know:
+
+- What you haven't committed isn't in the copy, and neither is what git ignores, such as installed packages. The menu
+  says how many files that is. [Betty's page about git](https://github.com/salty-sec/betty/blob/main/docs/git.md) says how
+  to have small things like a `.env` file copied along.
+- With **Accept edits**, the model commits in its own worktree without asking, because nothing of yours changes. Anything
+  else, such as pushing, still asks.
+- It needs a Betty that has `betty worktree`, on each computer. With an older one, Shannon works as it did before.
+- Conversations started from the phone work in the folder itself.
 
 ## More tools
 

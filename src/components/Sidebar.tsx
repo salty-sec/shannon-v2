@@ -5,7 +5,7 @@ import { ago, plural, shortPath, titleOf } from '../format'
 import { machineName } from '../settings'
 import { needsYou, type Conversation } from '../state'
 import { openSettings, ui } from '../ui'
-import { IconCommand, IconGear, IconHome, IconKeyboard, IconMore, IconPlus, IconSearch, IconSwarm } from './icons'
+import { IconBranch, IconCommand, IconGear, IconHome, IconKeyboard, IconMore, IconPlus, IconSearch, IconSwarm } from './icons'
 import { PopupMenu, type MenuEntry } from './Menu'
 import type { SessionMeta } from './SessionView'
 import type { SwarmView } from '../team'
@@ -111,7 +111,7 @@ export function Sidebar({
               <i className={`dot ${needs ? 'stalled' : c?.busy ? 'working' : s.live && !c?.ended ? 'idle' : ''}`} />
               <span className="side-text">
                 {naming === s.id ? <Rename title={s.title} onDone={(t) => (setNaming(null), t && onRename(s.id, t))} /> : <b>{s.title}</b>}
-                <small className={needs ? 'needs' : ''}>{needs ? 'needs you' : c?.busy ? 'working' : `${machineName(s.host)} · ${shortPath(s.cwd)}`}</small>
+                <small className={needs ? 'needs' : ''}>{(c?.info?.worktree || s.worktree) && <IconBranch size={11} className="in-worktree" />}{needs ? 'needs you' : c?.busy ? 'working' : `${machineName(s.host)} · ${shortPath(s.cwd)}`}</small>
               </span>
               <button className="icon-btn tiny" aria-label="More" onClick={(e) => (e.stopPropagation(), setMenu({ x: e.clientX, y: e.clientY, id: s.id }))}><IconMore size={14} /></button>
             </div>
@@ -124,7 +124,7 @@ export function Sidebar({
               <button key={s.host + s.id} className="side-item two" title={`${s.first.slice(0, 300)}\n\n${s.model}\n${s.cwd}`} onClick={() => onOpenSaved(s)}>
                 <span className="side-text">
                   <b>{titleOf(s.first)}</b>
-                  <small>{ago(s.changed * 1000)} · {s.host ? `${machineName(s.host)} · ` : ''}{plural(s.requests, 'request')}</small>
+                  <small>{s.worktree && <IconBranch size={11} className="in-worktree" />}{ago(s.changed * 1000)} · {s.host ? `${machineName(s.host)} · ` : ''}{plural(s.requests, 'request')}</small>
                 </span>
               </button>
             ))}

@@ -21,6 +21,19 @@ async function stream(session: string, type: 'text' | 'thinking', text: string) 
     await sleep(12)
   }
 }
+let changed = false
+const patch = (before: string[], after: string[]) => ['@@ -1 +1 @@', ...before.map((l) => '-' + l), ...after.map((l) => '+' + l)].join('\n')
+/** The folder's repository: nothing changed until the conversation has written something. */
+const repo = () => ({
+  repository: true,
+  state: {
+    top: '/home/you/converter', branch: 'main', head: '3ca792b', uncommitted: changed ? 2 : 0, commits: [],
+    files: changed ? [
+      { path: 'index.html', how: 'added', added: PAGE.split('><').length, removed: 0, committed: false, patch: patch([], PAGE.replace(/></g, '>\n<').split('\n')) },
+      { path: 'parse.py', how: 'changed', added: 1, removed: 1, committed: false, patch: patch(['        out.append((int(m[1]), int(m[2]) - 1))'], ['        out.append((int(m[1]), int(m[2])))']) },
+    ] : [],
+  },
+})
 let answered: (() => void) | null = null
 const PLAN = ['Run the tests and see what fails', 'Fix the parser', 'Build the page', 'Run the tests again']
 const todo = (session: string, id: string, at: number) => {
@@ -55,6 +68,7 @@ async function conversation(s: string, request: string) {
   await ev(s, { type: 'tool_call', id: 'c5', name: 'write', args: { path: '/home/you/converter/index.html', content: PAGE.replace(/></g, '>\n<') } })
   await sleep(900)
   await ev(s, { type: 'tool_result', id: 'c5', name: 'write', ok: true, ms: 3, output: 'Created index.html (9 lines).' })
+  changed = true
   await step(s, 4, 19810, 14700, 1290)
   await todo(s, 't3', 3)
   await ev(s, { type: 'tool_call', id: 'c4', name: 'bash', args: { command: 'python3 -m unittest -q' } })
@@ -177,6 +191,12 @@ export function answer(): (cmd: string, args: any) => Promise<unknown> {
         toolServers[args.host ?? ''] = args.how === 'remove' ? all.filter((x) => x.name !== args.name) : all.map((x) => (x.name === args.name ? { ...x, on: args.how === 'on' } : x))
         return null
       }
+      case 'repo_state':
+        return args.host ? { repository: false } : repo()
+      case 'repo_commit':
+        await sleep(600)
+        changed = false
+        return { commit: { id: '9f31c0e', subject: args.message } }
       case 'saved_sessions':
         return args.host ? [] : SAVED
       case 'saved_session':

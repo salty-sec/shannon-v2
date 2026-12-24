@@ -3,14 +3,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { open as browse } from '@tauri-apps/plugin-dialog'
 import { api, type SwarmConfig } from '../api'
-import { basename, shortPath } from '../format'
+import { basename, plural, shortPath } from '../format'
 import { lacksBetty, look, pick, profileHint, useMachines, worthShowing } from '../machines'
+import { useRepoAt } from '../repo'
 import { serverKey } from '../servers'
 import { settings } from '../settings'
 import { openGuide, openSettings, say } from '../ui'
 import { Composer, type Picture } from './Composer'
 import { Buddy } from './Crew'
-import { IconApprove, IconChevron, IconComputer, IconFolder, IconGauge, IconPlus, IconSpark, IconSwarm } from './icons'
+import { IconApprove, IconBranch, IconChevron, IconComputer, IconFolder, IconGauge, IconPlus, IconSpark, IconSwarm } from './icons'
 import { PickButton, PopupMenu, type MenuEntry } from './Menu'
 import { NotRunning, ServerSwitch, ServerTrouble } from './Servers'
 import type { SwarmView } from '../team'
@@ -28,6 +29,8 @@ export interface Start {
   profile: string
   mode: string
   effort?: string
+  /** In a git worktree of its own, for a folder in a repository. */
+  apart?: boolean
   /** Folders worked in before, by computer. */
   folders?: Record<string, string[]>
 }
@@ -43,7 +46,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
   last: Partial<Start>
   swarm: SwarmView
   starting: boolean
-  onStart: (s: Start, text: string, pictures: Picture[]) => void
+  onStart: (s: Start, text: string, pictures: Picture[], apart: boolean) => void
   onSwarm: () => void
 }) {
   const conf = settings.use()
@@ -53,6 +56,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
   const [wanted, setWanted] = useState(last.profile ?? '')
   const [mode, setMode] = useState(last.mode ?? 'default')
   const [effort, setEffort] = useState(last.effort ?? '')
+  const [apart, setApart] = useState(last.apart ?? false)
   const [draft, setDraft] = useState<{ text: string }>()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [typing, setTyping] = useState(false)
@@ -62,6 +66,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
     if (last.profile) setWanted(last.profile)
     if (last.mode) setMode(last.mode)
     if (last.effort) setEffort(last.effort)
+    if (last.apart !== undefined) setApart(last.apart)
   }, [last])
 
   const here = status[host]
@@ -71,6 +76,10 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
   const cwd = folders[host] ?? recent[0] ?? '~'
   const setCwd = (d: string) => setFolders((f) => ({ ...f, [host]: d }))
   const efforts = profile?.efforts ?? []
+  const repo = useRepoAt(host, cwd, here?.state === 'up')
+  // Before the first commit there is nothing to make a worktree from; and one that is a worktree has its place already.
+  const branches = !!repo?.state?.head && !repo.worktree
+  const left = repo?.state?.uncommitted ?? 0
 
   const folderMenu: MenuEntry[] = [
     ...recent.slice(0, 7).map((d) => ({ label: basename(d), hint: shortPath(d), checked: d === cwd, onSelect: () => setCwd(d) })),
@@ -95,7 +104,7 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
           onSend={(text, pictures) => {
             setDraft({ text })
             if (!profile) return say(why || 'Pick a model first: none was found on that computer.')
-            onStart({ host, cwd, profile: profile.name, mode, effort: efforts.includes(effort) ? effort : undefined }, text, pictures)
+            onStart({ host, cwd, profile: profile.name, mode, effort: efforts.includes(effort) ? effort : undefined, apart: branches ? apart : last.apart }, text, pictures, branches && apart)
           }}
           tools={
             <>
@@ -114,6 +123,13 @@ export function Home({ last, swarm, starting, onStart, onSwarm }: {
                 </button>
               )}
               {menu && <PopupMenu x={menu.x} y={menu.y} above entries={folderMenu} onClose={() => setMenu(null)} />}
+              {branches && (
+                <PickButton title="Where its changes go" icon={<IconBranch size={14} />} value={apart ? 'apart' : 'here'} onChange={(v) => setApart(v === 'apart')}
+                  options={[
+                    ['here', repo!.state!.branch ?? 'This folder', 'It works in your folder, on this branch'],
+                    ['apart', 'Its own worktree', `A copy on a branch of its own. Your folder stays as it is until you bring the work in${left ? `. ${plural(left, 'file')} you haven’t committed won’t be in it` : ''}`],
+                  ]} />
+              )}
               {profile ? (
                 <PickButton title="The model" icon={<IconSpark size={14} />} value={profile.name} onChange={setWanted}
                   options={offered.map((p) => [p.name, p.display ?? p.name, profileHint(p)] as [string, string, string])} />

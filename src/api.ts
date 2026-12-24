@@ -34,6 +34,8 @@ export interface Saved {
   requests: number
   /** The first thing said in it (the start of it). */
   first: string
+  /** The branch of the worktree it worked in, when it had one of its own. */
+  worktree?: string | null
 }
 
 export interface AgentSpec {
@@ -238,6 +240,53 @@ export interface ToolEntry {
   short: string
 }
 
+/** One file that changed in a repository. */
+export interface RepoFile {
+  path: string
+  /** What it was called before. */
+  from?: string
+  how: 'added' | 'changed' | 'deleted' | 'renamed' | 'conflict'
+  added: number
+  removed: number
+  binary?: boolean
+  /** All of its change is in a commit already. */
+  committed: boolean
+  /** The change, as git writes it, when it was asked for. */
+  patch?: string
+}
+
+/** How the git repository a folder is in stands (`betty git state --json`). */
+export interface Repo {
+  repository: boolean
+  /** The Betty there is from before she knew git. */
+  old?: boolean
+  state?: {
+    top: string
+    branch?: string
+    head?: string
+    /** How many files aren't committed. */
+    uncommitted: number
+    files: RepoFile[]
+    /** More files changed than are listed. */
+    more?: boolean
+    commits: { id: string; subject: string; at: number }[]
+    /** A merge or the like that stopped partway. */
+    unfinished?: string
+  }
+  /** Set in a worktree made for a conversation. */
+  worktree?: { name: string; branch: string; of: string; from?: string }
+  /** The branch its work would go into. */
+  into?: string | null
+}
+
+/** Why something couldn't be done with a repository. */
+export interface RepoStuck {
+  why: string
+  /** The files that both sides changed, when that's why. */
+  conflicts?: string[]
+  into?: string
+}
+
 /** How keeping a computer awake is going. */
 export interface Awake {
   /** Its SSH destination; empty for this computer. */
@@ -257,6 +306,14 @@ export const api = {
   toolServers: (host: string) => invoke<{ servers: ToolServer[]; file: string; registry: string }>('tool_servers', { host: host || null }),
   /** Look for MCP servers in the registry; `after` is a page's `next`. */
   toolSearch: (host: string, words: string, after?: string) => invoke<{ servers: ToolEntry[]; next: string | null; old: boolean }>('tool_search', { host: host || null, words, after: after ?? null }),
+  /** How a folder's repository stands; with `patch`, what changed in each file too. */
+  repoState: (host: string, cwd: string, patch = false) => invoke<Repo>('repo_state', { host: host || null, cwd, patch }),
+  /** Commit everything that changed. */
+  repoCommit: (host: string, cwd: string, message: string) => invoke<{ error?: RepoStuck; commit?: { id: string; subject: string } }>('repo_commit', { host: host || null, cwd, message }),
+  /** Bring a worktree's work into the person's own folder. */
+  repoBring: (host: string, cwd: string, message: string) => invoke<{ error?: RepoStuck; brought?: { into: string; commits: number } }>('repo_bring', { host: host || null, cwd, message }),
+  /** Delete a worktree and its branch. */
+  repoDiscard: (host: string, cwd: string) => invoke<{ error?: RepoStuck }>('repo_discard', { host: host || null, cwd }),
   toolAdd: (host: string, adding: { name: string; version: string; way: number; called: string; answers: Record<string, string> }) => invoke<{ name: string }>('tool_add', { host: host || null, adding }),
   /** Start a server, or connect to it: which tools it has, or why it doesn't work. */
   toolTry: (host: string, name: string) => invoke<{ ok: boolean; why?: string; tools?: { name: string; description: string; reads: boolean }[] }>('tool_try', { host: host || null, name }),
@@ -265,8 +322,8 @@ export const api = {
   savedSession: (host: string, id: string) => invoke<any[]>('saved_session', { host: host || null, id }),
   /** Whether a folder is there; with `make`, it's made first. */
   folder: (host: string, path: string, make = false) => invoke<boolean>('folder', { host: host || null, path, make }),
-  startSession: (a: { cwd: string; profile: string; mode?: string; host?: string; resume?: string; person?: string }) =>
-    invoke<string>('start_session', { cwd: a.cwd, profile: a.profile, mode: a.mode ?? null, host: a.host || null, resume: a.resume ?? null, person: a.person || null }),
+  startSession: (a: { cwd: string; profile: string; mode?: string; host?: string; resume?: string; person?: string; worktree?: string }) =>
+    invoke<string>('start_session', { cwd: a.cwd, profile: a.profile, mode: a.mode ?? null, host: a.host || null, resume: a.resume ?? null, person: a.person || null, worktree: a.worktree || null }),
   send: (session: string, message: Record<string, unknown>) => invoke<void>('send', { session, message }),
   stopSession: (session: string) => invoke<void>('stop_session', { session }),
   swarmStart: (config: SwarmConfig) => invoke<BoardSnapshot>('swarm_start', { config }),

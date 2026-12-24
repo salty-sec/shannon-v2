@@ -96,6 +96,8 @@ what you want, and press Enter. **Explain this project** is a good first thing t
 
 - **Show the work.** You see the model's words and thinking as they appear, every command with its output, every edit
   with the old and new lines, its to-do list, and how full its memory is.
+- **Keep your folder yours.** A conversation can work in [a git worktree of its own](docs/guide.md#work-with-git), and you
+  bring the work in with one button when you like it.
 - **Preview what it builds.** Web pages open beside the conversation while the model works on them.
 - **Use all your computers.** Work on this one or on any other you reach over SSH. Each has its own files and models, and
   all your conversations are in one list.

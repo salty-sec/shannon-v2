@@ -45,6 +45,9 @@ pub struct Start {
     /// What the person wants to be called; the settings' answer when it isn't given.
     #[serde(default)]
     pub person: Option<String>,
+    /// Work in a git worktree of its own, with this name.
+    #[serde(default)]
+    pub worktree: Option<String>,
 }
 
 /// Something in a conversation that waits for the person.
@@ -84,6 +87,8 @@ pub struct Summary {
 struct Kept {
     /// None for a swarm's agent: the board already says how those are doing.
     summary: Option<Summary>,
+    /// The folder it really works in, once Betty has said so: a worktree isn't the folder that was asked for.
+    folder: Option<String>,
     events: VecDeque<(Value, usize)>,
     size: usize,
     reply: String,
@@ -153,6 +158,7 @@ impl Kept {
         };
         match text_of(e, "type") {
             "ready" => {
+                self.folder = Some(text_of(e, "cwd").to_string()).filter(|f| !f.is_empty());
                 s.model = text_of(e, "model").into();
                 s.context_max = e.get("context").and_then(Value::as_u64).unwrap_or(0);
                 s.context_used = e.get("opening_tokens").and_then(Value::as_u64).unwrap_or(0);
@@ -429,6 +435,9 @@ impl Hub {
         if let Some(r) = some(&s.resume) {
             args.extend(["--resume".to_string(), r]);
         }
+        if let Some(w) = some(&s.worktree) {
+            args.push(format!("--worktree={}", w.trim()));
+        }
         let person = some(&s.person).or_else(called);
         if let Some(p) = &person {
             args.extend([
@@ -504,6 +513,9 @@ impl Hub {
                     }
                     Output::Exited(code) => json!({"type": "exited", "code": code, "notes": notes}),
                 };
+                if text_of(&event, "type") == "ready" && event.get("worktree").is_some() {
+                    hub.outbox.moved(&session, text_of(&event, "cwd"));
+                }
                 hub.publish("betty-event", json!({"session": session, "event": event}));
             }
             hub.outbox.close(&session);
@@ -642,8 +654,10 @@ impl Hub {
     /// The computer (None: this one) and folder a conversation works in.
     pub fn place(&self, session: &str) -> Option<(Option<String>, String)> {
         let g = self.log.lock().unwrap();
-        let s = g.sessions.get(session)?.summary.as_ref()?;
-        Some(((!s.host.is_empty()).then(|| s.host.clone()), s.cwd.clone()))
+        let k = g.sessions.get(session)?;
+        let s = k.summary.as_ref()?;
+        let folder = k.folder.as_ref().unwrap_or(&s.cwd);
+        Some(((!s.host.is_empty()).then(|| s.host.clone()), folder.clone()))
     }
 
     pub async fn swarm(&self) -> Option<Arc<Swarm>> {
@@ -738,13 +752,14 @@ mod tests {
         feed(
             &mut k,
             &[
-                json!({"type": "ready", "model": "Gemma 4", "context": 1000, "opening_tokens": 10}),
+                json!({"type": "ready", "model": "Gemma 4", "cwd": "/home/you/.local/share/w/p", "context": 1000, "opening_tokens": 10}),
                 json!({"type": "turn_start", "turn": 1, "text": "\nFix the tests\nplease"}),
                 json!({"type": "approval_request", "id": "c1", "summary": "edit parse.py"}),
             ],
         );
         let s = k.summary.clone().unwrap();
         assert!(s.busy);
+        assert_eq!(k.folder.as_deref(), Some("/home/you/.local/share/w/p"));
         assert_eq!(s.topic, "Fix the tests");
         assert_eq!(s.waiting.unwrap().text, "edit parse.py");
         feed(

@@ -37,9 +37,15 @@ fn entry(block: &str) -> Option<Value> {
     let first: Value = serde_json::from_str(lines.next()?).ok()?;
     let session = first.get("session")?;
     let said = first_text(lines.next()?)?;
+    // One that worked in a worktree belongs to the folder that was made from. Betty opens the worktree again herself.
+    let worktree = session.get("worktree");
+    let cwd = worktree
+        .and_then(|w| w.get("of"))
+        .or_else(|| session.get("cwd"));
     Some(json!({
         "id": id,
-        "cwd": session.get("cwd"),
+        "cwd": cwd,
+        "worktree": worktree.and_then(|w| w.get("branch")),
         "model": session.get("model"),
         "changed": changed,
         "requests": requests,
@@ -108,6 +114,17 @@ mod tests {
         assert_eq!(e["requests"], 3);
         assert_eq!(e["cwd"], "/home/you/p");
         assert_eq!(e["first"], "Fix \"this\" and");
+        assert!(e["worktree"].is_null());
+    }
+
+    #[test]
+    fn a_session_in_a_worktree_belongs_to_the_folder_it_was_made_from() {
+        let block = "a.jsonl\t1\t1\n\
+            {\"t\":0,\"session\":{\"cwd\":\"/home/you/.local/share/betty/worktrees/p-1/fix\",\"worktree\":{\"name\":\"fix\",\"branch\":\"agent/fix\",\"of\":\"/home/you/p\"}}}\n\
+            {\"t\":1,\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Fix\"}]}}";
+        let e = entry(block).unwrap();
+        assert_eq!(e["cwd"], "/home/you/p");
+        assert_eq!(e["worktree"], "agent/fix");
     }
 
     #[test]
