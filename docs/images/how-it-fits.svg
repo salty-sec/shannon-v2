@@ -40,7 +40,7 @@
 </g>
 <g fill="#c3ced6" font-size="21">
   <text x="408" y="226">the window: you</text><text x="408" y="254">watch and decide</text>
-  <text x="760" y="162">runs the agent</text><text x="760" y="188">and asks you first</text>
+  <text x="760" y="162">runs the agent: tools,</text><text x="760" y="188">sandbox, questions</text>
   <text x="760" y="382">does the same,</text><text x="760" y="408">with the files there</text>
   <text x="1033" y="162">llama.cpp, Ollama,</text><text x="1033" y="188">vLLM and others</text>
   <text x="1033" y="382">in a model server</text><text x="1033" y="408">of its own</text>
