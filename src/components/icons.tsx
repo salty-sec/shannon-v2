@@ -72,6 +72,8 @@ export const IconGrid = (p: IconProps) => <Icon {...p}><rect x="3" y="3" width="
 export const IconSwarm = (p: IconProps) => <Icon {...p}><circle cx="10" cy="4.5" r="2.2" /><circle cx="4.2" cy="14.5" r="2.2" /><circle cx="15.8" cy="14.5" r="2.2" /><path d="M9 6.6l-3.6 5.9M11 6.6l3.6 5.9M6.6 14.5h6.8" /></Icon>
 export const IconHome = (p: IconProps) => <Icon {...p}><path d="M3 9.5L10 3.5l7 6M5 8.5V16h10V8.5" /></Icon>
 export const IconList = (p: IconProps) => <Icon {...p}><path d="M3 5.5l1.3 1.3L6.5 4.5M3 13.5l1.3 1.3 2.2-2.3M9.5 6h7.5M9.5 14h7.5" /></Icon>
+/** A branch: one line, and another that leaves it. */
+export const IconBranch = (p: IconProps) => <Icon {...p}><circle cx="6" cy="4.8" r="1.9" /><circle cx="6" cy="15.2" r="1.9" /><circle cx="14" cy="6.8" r="1.9" /><path d="M6 6.7v6.6M14 8.7c0 3-3.2 3.3-5.6 3.9" /></Icon>
 export const IconDiff = (p: IconProps) => <Icon {...p}><path d="M11.5 2.5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7z" /><path d="M10 7v5M7.5 9.5h5M7.5 14.5h5" /></Icon>
 export const IconComputer = (p: IconProps) => <Icon {...p}><rect x="2.5" y="3.5" width="15" height="10" rx="1.5" /><path d="M7 17h6M10 13.5V17" /></Icon>
 export const IconPalette = (p: IconProps) => <Icon {...p}><path d="M10 2.8a7.2 7.2 0 1 0 0 14.4c1.4 0 1.7-1 1.2-1.9-.6-1.1 0-2.3 1.3-2.3h1.7a3 3 0 0 0 3-3C17.2 6 14 2.8 10 2.8z" /><circle cx="6.5" cy="9" r=".7" fill="currentColor" /><circle cx="9" cy="6" r=".7" fill="currentColor" /><circle cx="12.8" cy="6.6" r=".7" fill="currentColor" /></Icon>
@@ -91,6 +93,7 @@ const TOOLS: Record<string, [(p: IconProps) => React.ReactElement, string]> = {
   bash: [IconTerminal, 'Run'],
   bash_output: [IconTerminal, 'Check on'],
   bash_stop: [IconStop, 'Stop'],
+  git: [IconBranch, 'Git'],
   read: [IconEye, 'Read'],
   write: [IconFilePlus, 'Write'],
   edit: [IconPen, 'Edit'],

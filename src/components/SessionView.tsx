@@ -1,7 +1,9 @@
 // One conversation: its header (what and where, and how full the context is), the transcript, and the message box with
 // the model at work above it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Repo } from '../api'
 import { basename, clock, shortPath } from '../format'
+import { branchName } from '../repo'
 import { machineName, settings } from '../settings'
 import { doing, needsYou, todosOf, type Conversation } from '../state'
 import { openPanel, ui } from '../ui'
@@ -9,7 +11,7 @@ import { Composer, type Picture } from './Composer'
 import { CompanionStage } from './Crew'
 import { MODES } from './Home'
 import { Ring, ofMax } from './Gauge'
-import { IconApprove, IconComputer, IconFolder, IconGauge, IconMore, IconPanelRight, IconSpark } from './icons'
+import { IconApprove, IconBranch, IconComputer, IconFolder, IconGauge, IconMore, IconPanelRight, IconSpark } from './icons'
 import { PickButton, PopupMenu } from './Menu'
 import { NotRunning } from './Servers'
 import { TaskStrip } from './Tasks'
@@ -26,6 +28,8 @@ export interface SessionMeta {
   live: boolean
   /** Betty's name for it, once it has one. */
   saved?: string
+  /** It has a git worktree of its own. */
+  worktree?: boolean
   /** The model sees pictures. */
   sees?: boolean
 }
@@ -39,11 +43,13 @@ export function Clock({ since }: { since: number }) {
   return <time>{clock(Date.now() - since)}</time>
 }
 
-export function SessionView({ meta, c, max, answers, onSend, onCommand, onStop, onEnd }: {
+export function SessionView({ meta, c, max, repo, answers, onSend, onCommand, onStop, onEnd }: {
   meta: SessionMeta
   c: Conversation
   /** The model's context window. */
   max: number
+  /** The git repository it works in, once that is known. */
+  repo: Repo | undefined
   answers: Answers
   onSend: (text: string, pictures: Picture[]) => void
   onCommand: (text: string) => void
@@ -66,6 +72,7 @@ export function SessionView({ meta, c, max, answers, onSend, onCommand, onStop, 
     return () => o.disconnect()
   }, [])
   const waiting = needsYou(c)
+  const own = c.info?.worktree
   const mood = waiting ? 'waiting' : 'busy'
   const starting = meta.live && !c.info && !c.ended
   return (
@@ -73,8 +80,15 @@ export function SessionView({ meta, c, max, answers, onSend, onCommand, onStop, 
       <header className="bar">
         <h2 title={meta.title}>{meta.title}</h2>
         <span className="place" title={`${machineName(meta.host)}: ${c.info?.cwd || meta.cwd}`}>
-          <IconComputer size={13} /> {machineName(meta.host)} <IconFolder size={13} /> {basename(shortPath(c.info?.cwd || meta.cwd))}
+          <IconComputer size={13} /> {machineName(meta.host)} <IconFolder size={13} /> {basename(shortPath(own ? own.of : c.info?.cwd || meta.cwd))}
         </span>
+        {(own || repo?.state?.branch) && (
+          <button className={`branch${own ? ' own' : ''}`} onClick={() => openPanel('changes')}
+            title={own ? `It works in a worktree of its own, on the branch ${own.branch}. Your folder stays as it is until you bring the work in.` : `It works in your folder, on the branch ${repo!.state!.branch}`}>
+            <IconBranch size={13} /> <span>{own ? branchName(own.branch) : repo!.state!.branch}</span>
+            {!!repo?.state?.files.length && <em>{repo.state.files.length}</em>}
+          </button>
+        )}
         <span className="grow" />
         {(c.readTps || c.writeTps) && (
           <span className="speeds" title="How fast the model read and wrote in its last call, in tokens a second">

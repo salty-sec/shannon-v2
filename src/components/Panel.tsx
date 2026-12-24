@@ -2,14 +2,16 @@
 // of the page it's working on.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
-import { PREVIEWABLE, basename, duration, kTokens, plural, shortPath } from '../format'
+import type { Repo } from '../api'
+import { PREVIEWABLE, basename, duration, kTokens, shortPath } from '../format'
 import { settings } from '../settings'
 import { changedFiles, jobsOf, sharesOf, todosOf, type Conversation, type Item } from '../state'
 import { say, saying, ui, type Tab } from '../ui'
 import { Ring, percent } from './Gauge'
-import { IconChevron, IconComputer, IconDiff, IconExternal, IconGauge, IconGlobe, IconList, IconPhone, IconRefresh, IconX, toolFace } from './icons'
+import { IconComputer, IconDiff, IconExternal, IconGauge, IconGlobe, IconList, IconPhone, IconRefresh, IconX, toolFace } from './icons'
+import { ChangesTab } from './Changes'
 import { Progress, TaskList } from './Tasks'
-import { Diff, countLines } from './Transcript'
+import { countLines } from './Transcript'
 
 const TABS: [Tab, string, typeof IconList][] = [
   ['tasks', 'Tasks', IconList],
@@ -18,12 +20,24 @@ const TABS: [Tab, string, typeof IconList][] = [
   ['preview', 'Preview', IconGlobe],
 ]
 
-export function Panel({ session, live, c, max, onCommand }: { session: string; live: boolean; c: Conversation; max: number; onCommand: (text: string) => void }) {
+export function Panel({ session, host, title, live, c, max, repo, onCommand, onAsk, onDiscard }: {
+  session: string
+  host: string
+  title: string
+  live: boolean
+  c: Conversation
+  max: number
+  /** The git repository it works in, once that is known. */
+  repo: Repo | undefined
+  onCommand: (text: string) => void
+  onAsk: (text: string) => void
+  onDiscard: () => Promise<void>
+}) {
   const tab = ui.tab.use()
   const width = ui.panelWidth.use()
   const files = useMemo(() => changedFiles(c.items, countLines), [c.items])
   const todos = useMemo(() => todosOf(c.items), [c.items])
-  const badge: Partial<Record<Tab, string>> = { tasks: todos.length ? `${todos.filter((t) => t.status === 'done').length}/${todos.length}` : '', changes: files.length ? String(files.length) : '', context: percent(c.used, max) }
+  const badge: Partial<Record<Tab, string>> = { tasks: todos.length ? `${todos.filter((t) => t.status === 'done').length}/${todos.length}` : '', changes: String((repo?.state ? repo.state.files.length : files.length) || ''), context: percent(c.used, max) }
   return (
     <>
       <Splitter />
@@ -37,7 +51,7 @@ export function Panel({ session, live, c, max, onCommand }: { session: string; l
         </nav>
         {tab === 'tasks' && <TasksTab c={c} todos={todos} />}
         {tab === 'context' && <ContextTab c={c} max={max} live={live} onCommand={onCommand} />}
-        {tab === 'changes' && <ChangesTab files={files} cwd={c.info?.cwd} />}
+        {tab === 'changes' && <ChangesTab files={files} cwd={c.info?.cwd} host={host} title={title} repo={repo} busy={c.busy} onAsk={onAsk} onDiscard={onDiscard} />}
         {tab === 'preview' && <Preview key={session} session={session} live={live} items={c.items} cwd={c.info?.cwd} />}
       </aside>
     </>
@@ -168,28 +182,6 @@ export function ContextTab({ c, max, live, onCommand }: { c: Conversation; max: 
   )
 }
 
-function ChangesTab({ files, cwd }: { files: ReturnType<typeof changedFiles>; cwd?: string }) {
-  const [open, setOpen] = useState<string | null>(null)
-  if (!files.length) return <div className="tab"><p className="none"><b>No files changed</b>Each file the model edits or writes shows here, with what changed in it.</p></div>
-  const added = files.reduce((n, f) => n + f.added, 0)
-  const removed = files.reduce((n, f) => n + f.removed, 0)
-  const shown = open ?? files[0].path
-  return (
-    <div className="tab flush">
-      <div className="big-line pad"><b>{plural(files.length, 'file')} changed</b><span className="counts"><ins>+{added}</ins><del>−{removed}</del></span></div>
-      {files.map((f) => (
-        <div key={f.path} className={`changed${shown === f.path ? ' open' : ''}`}>
-          <button onClick={() => setOpen(shown === f.path ? '' : f.path)} aria-expanded={shown === f.path}>
-            <IconChevron size={12} className="chev" /><code title={f.path}>{shortPath(f.path, cwd)}</code>
-            <span className="counts"><ins>+{f.added}</ins>{f.removed > 0 && <del>−{f.removed}</del>}</span>
-          </button>
-          {shown === f.path && f.changes.map((ch) => <Diff key={ch.id} before={ch.before} after={ch.after} />)}
-        </div>
-      ))}
-    </div>
-  )
-}
-
 /** A page in a frame: from the session's own files, or a server on this computer. */
 export function Preview({ session, live, items, cwd, file }: { session: string; live: boolean; items: Item[]; cwd?: string; file?: string }) {
   const { follow } = settings.use()
@@ -221,7 +213,7 @@ export function Preview({ session, live, items, cwd, file }: { session: string; 
   useEffect(() => setVersion((v) => v + 1), [changes])
   useEffect(() => {
     if (live) api.previewAddress(session).then(setBase, (e) => say(String(e)))
-  }, [session, live])
+  }, [session, live, cwd])
   const web = /^https?:\/\//.test(target)
   const url = !target ? '' : web ? target : base ? base + target.split('/').map(encodeURIComponent).join('/') : ''
   const go = (t: string) => {

@@ -117,6 +117,15 @@ impl Outbox {
         key
     }
 
+    /// A session works in another folder than the one it was started for: a worktree of its own.
+    pub fn moved(&self, session: &str, cwd: &str) {
+        for s in self.senders.lock().unwrap().values_mut() {
+            if s.session == session {
+                s.cwd = cwd.into();
+            }
+        }
+    }
+
     /// A session has ended: its agent can't send files any more.
     pub fn close(&self, session: &str) {
         self.senders

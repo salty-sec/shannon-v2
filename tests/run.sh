@@ -6,13 +6,14 @@
 #   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping), voice, files
 #                                    (a sound handed from one agent to another), recovery (a swarm whose models are off,
 #                                    then one that crashes, and one that hangs), away (an agent, its computer and its
-#                                    model that go away and come back), or tools (MCP servers from a registry, added here
-#                                    and on another computer)
+#                                    model that go away and come back), tools (MCP servers from a registry, added here
+#                                    and on another computer), or git (a conversation in a worktree of its own, whose work
+#                                    is brought in, with a conflict on the way, and one that works in the folder)
 #   PICTURES=folder tests/run.sh     with pictures of the screens
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files recovery away tools)
+parts=(names servers voice files recovery away tools git)
 
 if [ $# = 0 ]; then
     pids=()
@@ -80,6 +81,20 @@ if [ "$1" = tools ]; then
         printf '# Mine\n[mcp]\nregistry = "http://127.0.0.1:%s"\n' $far > "$settings/settings.toml"
     done
 fi
+if [ "$1" = git ]; then
+    # A repository with a program in it, as its owner left it.
+    export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_SYSTEM=/dev/null
+    git config --global user.name You
+    git config --global user.email you@example.com
+    git config --global init.defaultBranch main
+    mkdir "$work/folder/converter"
+    cp convert.py "$work/folder/converter/"
+    printf '# Converter\n\n    python3 convert.py 5 km mi\n' > "$work/folder/converter/README.md"
+    git -C "$work/folder/converter" init -q
+    git -C "$work/folder/converter" add -A
+    git -C "$work/folder/converter" commit -qm 'A small unit converter'
+    python3 "$here/standin.py" $one & # its model
+fi
 if [ "$1" = away ]; then
     # With the phone link on, agents can send files to a phone.
     echo "{\"enabled\": true, \"bind\": \"127.0.0.1\", \"port\": $((port + 6))}" > "$XDG_CONFIG_HOME/shannon-v2/phone-link.json"
@@ -101,6 +116,12 @@ if [ "$1" = away ]; then
     echo "[selftest] PASS both computers were asked to stay awake"
     cmp "$work/there/helper/report.bin" "$XDG_STATE_HOME"/shannon-v2/outbox/*/file || { echo "FAIL the file for the phone"; exit 1; }
     echo "[selftest] PASS the file for the phone is the file that was sent, byte for byte"
+fi
+if [ "$1" = git ]; then
+    cd "$work/folder/converter"
+    [ "$(git status --porcelain)$(git worktree list | wc -l)" = 1 ] || { echo "FAIL something was left behind: $(git status --short; git worktree list)"; exit 1; }
+    [ "$(python3 convert.py 5 km mi)" = "5 km = 3.1069 mi" ] && [ "$(python3 convert.py 5 km mi --json)" = '{"value": 3.10686, "unit": "mi"}' ] || { echo "FAIL the work of both isn't in the folder"; exit 1; }
+    echo "[selftest] PASS the folder has the work of both, and nothing else was left behind"
 fi
 if [ "$1" = tools ]; then
     keys=$work/there/.config/betty/keys.toml

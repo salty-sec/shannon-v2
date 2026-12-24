@@ -9,7 +9,7 @@ use crate::{
     link::{self, Link},
     machines,
     preview::{self, Place},
-    store, swarm, tools, voice,
+    repo, store, swarm, tools, voice,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -91,6 +91,30 @@ async fn tool_change(host: Option<String>, name: String, how: String) -> Result<
     tools::change(on(&host), &name, &how).await
 }
 
+/// How the git repository a folder is in stands: its branch, and what changed.
+#[tauri::command]
+async fn repo_state(host: Option<String>, cwd: String, patch: bool) -> Result<Value, String> {
+    repo::state(on(&host), &cwd, patch).await
+}
+
+/// Commit everything that changed in a folder's repository.
+#[tauri::command]
+async fn repo_commit(host: Option<String>, cwd: String, message: String) -> Result<Value, String> {
+    repo::commit(on(&host), &cwd, &message).await
+}
+
+/// Bring a worktree's work into the person's own folder.
+#[tauri::command]
+async fn repo_bring(host: Option<String>, cwd: String, message: String) -> Result<Value, String> {
+    repo::bring(on(&host), &cwd, &message).await
+}
+
+/// Delete a worktree and its branch.
+#[tauri::command]
+async fn repo_discard(host: Option<String>, cwd: String) -> Result<Value, String> {
+    repo::discard(on(&host), &cwd).await
+}
+
 /// The conversations Betty has saved on a computer, newest first.
 #[tauri::command]
 async fn saved_sessions(host: Option<String>) -> Result<Value, String> {
@@ -128,6 +152,7 @@ async fn folder(host: Option<String>, path: String, make: bool) -> Result<bool, 
 /// Start a conversation: Betty in `cwd` with `profile`. Returns the session's id. `person` is what the person wants to
 /// be called.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn start_session(
     hub: H<'_>,
     cwd: String,
@@ -136,6 +161,7 @@ async fn start_session(
     host: Option<String>,
     resume: Option<String>,
     person: Option<String>,
+    worktree: Option<String>,
 ) -> Result<String, String> {
     hub.start(Start {
         cwd,
@@ -144,6 +170,7 @@ async fn start_session(
         host,
         resume,
         person,
+        worktree,
     })
     .await
 }
@@ -540,6 +567,10 @@ pub fn run() {
             tool_add,
             tool_try,
             tool_change,
+            repo_state,
+            repo_commit,
+            repo_bring,
+            repo_discard,
             saved_sessions,
             saved_session,
             folder,

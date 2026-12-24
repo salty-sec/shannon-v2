@@ -134,6 +134,7 @@ ins, del { text-decoration: none; }
 .main { flex: 1; container: main / inline-size; }
 @container main (max-width: 800px) { .session .speeds { display: none; } }
 @container main (max-width: 520px) { .session .place { display: none; } }
+@container main (max-width: 620px) { .session .place { display: none; } .session .branch { max-width: 11em; } }
 
 /* ── Small parts ────────────────────────────────────────────────────────── */
 kbd { font-size: 0.75rem; line-height: 1; padding: 3px 5px; border-radius: 5px; color: var(--text-faint); background: color-mix(in oklab, var(--text) 6%, transparent); box-shadow: inset 0 0 0 1px var(--glass-line); white-space: nowrap; }
@@ -410,6 +411,14 @@ i.cached { background: color-mix(in oklab, var(--text) 24%, transparent); } i.fr
 .calls { display: flex; align-items: flex-end; gap: 2px; height: 96px; margin-bottom: 12px; } .calls > div { flex: 1; max-width: 22px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; } .calls > div:hover { background: var(--hover); } .calls i { display: block; min-height: 0; } .calls i:first-child { border-radius: 2px 2px 0 0; }
 .figures dt { color: var(--text-dim); }
 .changed { border-top: 1px solid var(--glass-line); } .changed > button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 14px; } .changed > button:hover { background: var(--hover); } .changed code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .changed .diff { margin: 0 12px 10px; }
+.changed small, .repo-line em { font: 500 0.786rem var(--font-ui); font-style: normal; color: var(--text-faint); } .changed small.bad, .repo-line em.bad { color: var(--bad); } .changed-note { display: flex; align-items: center; gap: 7px; margin: 0 14px 12px 34px; color: var(--text-faint); font-size: 0.893rem; }
+/* The repository a conversation works in: its branch at the top of the Changes tab, and what to do with the work at its foot. */
+.repo-line { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border-bottom: 1px solid var(--glass-line); color: var(--text-dim); font-size: 0.893rem; } .repo-line svg { flex: none; color: var(--accent); } .repo-line span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .repo-line b { color: var(--text); font-weight: 600; }
+.commits { padding: 14px 16px 18px; border-top: 1px solid var(--glass-line); } .commits li { display: flex; gap: 10px; padding: 3px 0; font-size: 0.893rem; color: var(--text-dim); } .commits code { flex: none; color: var(--text-faint); } .commits span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-act { flex: none; display: grid; gap: 9px; padding: 12px 14px 14px; border-top: 1px solid var(--glass-line); } .repo-row { display: flex; align-items: center; gap: 6px; } .repo-row small { flex: 1; min-width: 0; color: var(--text-faint); font-size: 0.821rem; line-height: 1.35; } .repo-row .btn { flex: none; }
+.repo-stuck { display: grid; justify-items: start; gap: 9px; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line); font-size: 0.893rem; } .repo-stuck p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
+.bar .place { flex-shrink: 0; } .branch { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 15em; height: 24px; padding: 0 8px; border-radius: 7px; color: var(--text-faint); font-size: 0.857rem; white-space: nowrap; } .branch:hover { color: var(--text); background: var(--hover); } .branch span { overflow: hidden; text-overflow: ellipsis; } .branch em { font: 500 0.75rem var(--font-mono); } .branch.own { color: var(--accent); background: var(--accent-soft); }
+.in-worktree { margin-right: 5px; vertical-align: -1px; color: var(--accent); }
 .preview { flex: 1; min-height: 0; display: flex; flex-direction: column; } .preview-bar { display: flex; align-items: center; gap: 3px; padding: 8px; } .preview-bar .input { flex: 1; font: 0.857rem var(--font-mono); } .preview .none { margin: auto; }
 .stage { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: 10px; overflow: hidden; display: grid; background: #fff; box-shadow: 0 0 0 1px var(--glass-line); } .stage iframe { width: 100%; height: 100%; border: 0; } .stage.phone { width: 390px; max-width: calc(100% - 16px); margin-inline: auto; border-radius: 22px; }
 

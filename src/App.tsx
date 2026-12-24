@@ -18,6 +18,7 @@ import { Edges, TitleBar } from './components/TitleBar'
 import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconPlug, IconSidebar, IconSwarm, IconX } from './components/icons'
 import { ago, titleOf } from './format'
 import { followAwake, look, machines, pick } from './machines'
+import { useRepo, worktreeName } from './repo'
 import { changeLook, machineName, settings } from './settings'
 import { using, wantStart, wantStop } from './servers'
 import { chime } from './sound'
@@ -32,6 +33,9 @@ function call(title: string, body: string) {
   if (s.notify) void api.notify(title, body).catch(() => {})
   if (s.sound) chime()
 }
+
+/** For when no conversation is in view. */
+const nothing = fresh()
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionMeta[]>([])
@@ -49,6 +53,7 @@ export default function App() {
   const conf = settings.use()
   const sidebar = ui.sidebar.use()
   const panel = ui.panel.use()
+  const tab = ui.tab.use()
   const dialog = ui.dialog.use()
   const toasts = ui.toasts.use()
   // What handlers that outlive a render read.
@@ -164,16 +169,16 @@ export default function App() {
     send(id, { type: 'request', text: words, ...(pictures.length ? { images: pictures.map(({ media_type, data }) => ({ media_type, data })) } : {}) })
   }, [send])
 
-  const begin = useCallback(async (s: Start, text: string, pictures: Picture[], make = false) => {
+  const begin = useCallback(async (s: Start, text: string, pictures: Picture[], apart: boolean, make = false) => {
     setStarting(true)
     try {
       if (!(await api.folder(s.host, s.cwd, make))) {
-        setMissing({ start: s, go: () => void begin(s, text, pictures, true) })
+        setMissing({ start: s, go: () => void begin(s, text, pictures, false, true) })
         return setStarting(false)
       }
-      const id = await api.startSession({ cwd: s.cwd, profile: s.profile, mode: s.mode, host: s.host, person: settings.get().you })
+      const id = await api.startSession({ cwd: s.cwd, profile: s.profile, mode: s.mode, host: s.host, person: settings.get().you, worktree: apart ? worktreeName(text) : undefined })
       const p = machines.get()[s.host]?.profiles.find((x) => x.name === s.profile)
-      setSessions((all) => [{ id, title: titleOf(text || 'Pictures'), cwd: s.cwd, profile: p?.display ?? s.profile, host: s.host, mode: s.mode, live: true, sees: p?.vision }, ...all.filter((m) => m.id !== id)])
+      setSessions((all) => [{ id, title: titleOf(text || 'Pictures'), cwd: s.cwd, profile: p?.display ?? s.profile, host: s.host, mode: s.mode, live: true, worktree: apart, sees: p?.vision }, ...all.filter((m) => m.id !== id)])
       setConvs((all) => ({ ...all, [id]: { ...(all[id] ?? fresh(s.mode)), mode: s.mode } }))
       setActive(id)
       if (s.effort && s.effort !== p?.effort) send(id, { type: 'command', text: `/effort ${s.effort}` })
@@ -197,7 +202,7 @@ export default function App() {
       const c = fromLog(await api.savedSession(s.host, s.id))
       const p = machines.get()[s.host]?.profiles.find((x) => x.display === s.model || x.name === s.model)
       setConvs((all) => ({ ...all, [id]: c }))
-      setSessions((all) => [{ id, title: titleOf(s.first), cwd: s.cwd, profile: s.model, host: s.host, mode: 'default', live: false, saved: s.id, sees: p?.vision }, ...all.filter((m) => m.id !== id)])
+      setSessions((all) => [{ id, title: titleOf(s.first), cwd: s.cwd, profile: s.model, host: s.host, mode: 'default', live: false, saved: s.id, worktree: !!s.worktree, sees: p?.vision }, ...all.filter((m) => m.id !== id)])
       setActive(id)
     } catch (e) {
       say(String(e))
@@ -233,6 +238,21 @@ export default function App() {
     setConvs(({ [id]: _, ...rest }) => rest)
     setActive((a) => (a === id ? 'home' : a))
   }, [])
+
+  /** Delete a conversation's worktree: Betty has to be out of it first. */
+  const discard = async (meta: SessionMeta, cwd: string) => {
+    if (meta.live) await api.stopSession(meta.id).catch(() => {})
+    try {
+      const r = await api.repoDiscard(meta.host, cwd)
+      if (r.error) say(r.error.why)
+      else {
+        say('The worktree is gone.', 'good')
+        await end(meta.id)
+      }
+    } catch (e) {
+      say(String(e))
+    }
+  }
 
   const startSwarm = async (config: SwarmConfig, task: string) => {
     swarmOn.current = true
@@ -334,6 +354,10 @@ export default function App() {
   const meta = sessions.find((s) => s.id === active)
   const c = meta ? (convs[meta.id] ?? fresh(meta.mode)) : undefined
   const max = meta ? c?.info?.context || reachable[meta.host]?.profiles.find((p) => p.display === meta.profile || p.name === meta.profile)?.context || 0 : 0
+  const repo = useRepo(meta?.host ?? '', c ?? nothing, panel && tab === 'changes')
+  const ask = (text: string, pictures: Picture[] = []) => {
+    if (meta && c) meta.live && !c.ended ? request(meta.id, text, pictures) : void carryOn(meta, text, pictures)
+  }
   const command = (text: string) => {
     if (!meta) return
     // A conversation that isn't running remembers the choice for when it is.
@@ -352,8 +376,8 @@ export default function App() {
           <Swarm view={swarm} convs={convs} onStart={startSwarm} onStop={() => void stopSwarm()} />
         ) : meta && c ? (
           <>
-            <SessionView key={meta.id} meta={meta} c={c} max={max} onEnd={() => void end(meta.id)} onCommand={command}
-              onSend={(text, pictures) => (meta.live && !c.ended ? request(meta.id, text, pictures) : void carryOn(meta, text, pictures))}
+            <SessionView key={meta.id} meta={meta} c={c} max={max} repo={repo} onEnd={() => void end(meta.id)} onCommand={command}
+              onSend={ask}
               onStop={() => send(meta.id, { type: 'cancel' })}
               answers={{
                 approve: (id, answer, reason) => send(meta.id, { type: 'approval', id, answer, ...(reason ? { reason } : {}) }),
@@ -367,10 +391,10 @@ export default function App() {
                   setConvs((p) => ({ ...p, [meta.id]: answered(p[meta.id], id, said) }))
                 },
               }} />
-            {panel && <Panel session={meta.id} live={meta.live && !c.ended} c={c} max={max} onCommand={command} />}
+            {panel && <Panel session={meta.id} host={meta.host} title={meta.title} live={meta.live && !c.ended} c={c} max={max} repo={repo} onCommand={command} onAsk={ask} onDiscard={() => discard(meta, c.info?.cwd ?? meta.cwd)} />}
           </>
         ) : (
-          <Home last={last} swarm={swarm} starting={starting} onStart={(s, text, pictures) => void begin(s, text, pictures)} onSwarm={() => setActive('swarm')} />
+          <Home last={last} swarm={swarm} starting={starting} onStart={(s, text, pictures, apart) => void begin(s, text, pictures, apart)} onSwarm={() => setActive('swarm')} />
         )}
       </div>
       {dialog === 'settings' && <Settings />}
