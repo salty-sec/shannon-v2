@@ -8,12 +8,13 @@
 #                                    then one that crashes, and one that hangs), away (an agent, its computer and its
 #                                    model that go away and come back), tools (MCP servers from a registry, added here
 #                                    and on another computer), or git (a conversation in a worktree of its own, whose work
-#                                    is brought in, with a conflict on the way, and one that works in the folder)
-#   PICTURES=folder tests/run.sh     with pictures of the screens
+#                                    is brought in, with a conflict on the way, and one that works in the folder), or rewind
+#                                    (going back to before a request, in a conversation that was closed and opened again)
+#   PICTURES=folder tests/run.sh     with pictures of the screens (PALETTE=dusk, or another, for how it looks in that one)
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files recovery away tools git)
+parts=(names servers voice files recovery away tools git rewind)
 
 if [ $# = 0 ]; then
     pids=()
@@ -47,7 +48,7 @@ profile two "Stand-in Two" $two "exec python3 '$here/standin.py' $two"
 profile broken "Broken" $((port + 9)) "echo out of memory >&2; exit 1"
 
 cat > "$XDG_CONFIG_HOME/shannon-v2/settings.json" << JSON
-{"machines": [{"name": "Here", "host": ""}], "notify": false, "sound": false}
+{"machines": [{"name": "Here", "host": ""}], "notify": false, "sound": false, "look": {"palette": "${PALETTE:-signal}"}}
 JSON
 cat > "$XDG_CONFIG_HOME/shannon-v2/last-session.json" << JSON
 {"host": "", "cwd": "$work/folder", "profile": "one", "mode": "default"}
@@ -81,7 +82,7 @@ if [ "$1" = tools ]; then
         printf '# Mine\n[mcp]\nregistry = "http://127.0.0.1:%s"\n' $far > "$settings/settings.toml"
     done
 fi
-if [ "$1" = git ]; then
+if [ "$1" = git ] || [ "$1" = rewind ]; then
     # A repository with a program in it, as its owner left it.
     export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_SYSTEM=/dev/null
     git config --global user.name You
@@ -94,6 +95,11 @@ if [ "$1" = git ]; then
     git -C "$work/folder/converter" add -A
     git -C "$work/folder/converter" commit -qm 'A small unit converter'
     python3 "$here/standin.py" $one & # its model
+    if [ "$1" = rewind ]; then
+        # The owner writes in a file a moment after the model did.
+        (until grep -qs -- --json "$work/folder/converter/README.md"; do sleep 0.2; done; sleep 1.5
+         echo 'A line of my own.' >> "$work/folder/converter/README.md") &
+    fi
 fi
 if [ "$1" = away ]; then
     # With the phone link on, agents can send files to a phone.
@@ -122,6 +128,12 @@ if [ "$1" = git ]; then
     [ "$(git status --porcelain)$(git worktree list | wc -l)" = 1 ] || { echo "FAIL something was left behind: $(git status --short; git worktree list)"; exit 1; }
     [ "$(python3 convert.py 5 km mi)" = "5 km = 3.1069 mi" ] && [ "$(python3 convert.py 5 km mi --json)" = '{"value": 3.10686, "unit": "mi"}' ] || { echo "FAIL the work of both isn't in the folder"; exit 1; }
     echo "[selftest] PASS the folder has the work of both, and nothing else was left behind"
+fi
+if [ "$1" = rewind ]; then
+    cd "$work/folder/converter"
+    cmp convert.py "$here/convert.py" && [ ! -e test_convert.py ] || { echo "FAIL the files aren't as they were"; exit 1; }
+    [ "$(tail -n 1 README.md)" = 'A line of my own.' ] || { echo "FAIL the owner's own line is gone"; exit 1; }
+    echo "[selftest] PASS the files are as they were, and the owner's own line is still there"
 fi
 if [ "$1" = tools ]; then
     keys=$work/there/.config/betty/keys.toml

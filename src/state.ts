@@ -31,7 +31,24 @@ export type Item =
   | { kind: 'plan'; id: string; plan: string; answer?: string }
   /** server: about the model's server starting, which is one line that changes as it goes. */
   | { kind: 'notice'; id: string; tone: 'info' | 'warn' | 'error'; text: string; more?: string; server?: 'starting' | 'waiting' | 'ready' | 'failed' }
+  /** Where the conversation went back to: what became of the files. */
+  | ({ kind: 'back'; id: string } & Put)
   | { kind: 'turn'; id: string; steps: number; reason: string; seconds: number }
+
+/** What going back does to the files, in Betty's words (docs/rewind.md in Betty's repository). */
+export interface Put {
+  /** Absent when the files were to be left alone. */
+  files?: { path: string; how: 'put_back' | 'removed' | 'brought_back' }[]
+  left?: { path: string; why: string }[]
+  cannot?: string[]
+}
+/** What going back to before a request would do. */
+export interface Plan extends Put {
+  /** How many requests would go, counted from the end. */
+  requests: number
+  text: string
+  error?: string
+}
 
 export interface Info {
   model: string
@@ -72,6 +89,10 @@ export interface Conversation {
   steps: number
   /** Requests sent while a turn runs; Betty takes them up when it ends. */
   waiting: string[]
+  /** What going back would do, once Betty was asked. */
+  plan?: Plan
+  /** What the last going back cut off, while it can still be taken back. */
+  cut?: Item[]
   /** Betty's own name for the session, to carry it on later. */
   saved?: string
 }
@@ -105,6 +126,14 @@ function updateTool(items: Item[], id: string, f: (t: Extract<Item, { kind: 'too
 /** When an event happened: events read back from Shannon at home carry the time (`at`), live ones happen now. */
 const when = (e: BettyEvent) => (typeof e.at === 'number' ? e.at * 1000 : Date.now())
 
+/** Where a request stands in the items: the nth person's request counted from the end, or -1. */
+function requestFromEnd(items: Item[], n: number): number {
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === 'user' && --n === 0) return i
+  return -1
+}
+/** The same, for a request: how many went after it, itself included. */
+export const fromEnd = (items: Item[], id: string) => items.slice(items.findIndex((it) => it.id === id)).filter((it) => it.kind === 'user').length
+
 export function apply(c: Conversation, e: BettyEvent): Conversation {
   switch (e.type) {
     case 'ready':
@@ -119,7 +148,7 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
     case 'turn_start': {
       const text = e.text ?? ''
       const at = c.waiting.indexOf(text)
-      return { ...c, busy: true, since: when(e), steps: 0, waiting: at < 0 ? c.waiting : c.waiting.filter((_, i) => i !== at), items: [...settle(c.items), { kind: 'user', id: uid('u'), text }] }
+      return { ...c, busy: true, cut: undefined, since: when(e), steps: 0, waiting: at < 0 ? c.waiting : c.waiting.filter((_, i) => i !== at), items: [...settle(c.items), { kind: 'user', id: uid('u'), text }] }
     }
     case 'thinking': {
       const last = c.items[c.items.length - 1]
@@ -196,11 +225,23 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
         used: e.after_tokens ?? c.used,
         items: [...settle(c.items), { kind: 'notice', id: uid('n'), tone: 'info', text: `The conversation was compacted: ${Number(e.before_tokens).toLocaleString()} tokens became a summary.`, more: e.summary }],
       }
+    case 'rewind_plan':
+      return { ...c, plan: { requests: e.requests_removed ?? 0, text: e.text ?? '', files: e.files ?? [], left: e.left ?? [], cannot: e.cannot ?? [], error: e.error } }
     case 'rewound': {
-      // Cut the view where Betty cut the conversation: before the person's nth request.
+      // Cut the view where Betty cut the conversation. Counted from the end, since a summary may have taken the place of
+      // the first requests, which are still shown here.
       let n = 0
-      const at = c.items.findIndex((it) => it.kind === 'user' && ++n === e.request)
-      return { ...c, items: [...(at < 0 ? c.items : c.items.slice(0, at)), { kind: 'notice', id: uid('n'), tone: 'info', text: `Rewound to before request ${e.request}.` }] }
+      const at = e.requests_removed ? requestFromEnd(c.items, e.requests_removed) : c.items.findIndex((it) => it.kind === 'user' && ++n === e.request)
+      const cut = at < 0 ? [] : c.items.slice(at)
+      return { ...c, plan: undefined, cut, items: [...(at < 0 ? c.items : c.items.slice(0, at)), { kind: 'back', id: uid('b') }] }
+    }
+    case 'files_put_back':
+      return { ...c, items: c.items.map((it, i) => (i === c.items.length - 1 && it.kind === 'back' ? { ...it, files: e.files ?? [], left: e.left ?? [], cannot: e.cannot ?? [] } : it)) }
+    case 'redone': {
+      const at = c.items.findLastIndex((it) => it.kind === 'back')
+      const left: { path: string; why: string }[] = e.left ?? []
+      const note: Item[] = left.length ? [{ kind: 'notice', id: uid('n'), tone: 'warn', text: `Everything is back but ${left.map((l) => l.path).join(', ')}: changed since, so left as it is.` }] : []
+      return { ...c, cut: undefined, items: [...(at < 0 ? c.items : c.items.slice(0, at)), ...(c.cut ?? []), ...note] }
     }
     case 'notice':
       return { ...c, items: [...settle(c.items), { kind: 'notice', id: uid('n'), tone: 'info', text: e.message }] }
@@ -242,6 +283,8 @@ export function fromLog(records: any[]): Conversation {
   // How many items there were before each message, so a rewind to the first N messages can cut there.
   let marks: number[] = []
   let turnAt = 0
+  /** How it was before the last rewind, in case that is taken back. */
+  let before: { items: Item[]; marks: number[] } | undefined
   const note = (text: string, more?: string) => items.push({ kind: 'notice', id: uid('n'), tone: 'info', text, more })
   for (const r of records) {
     if (r.session) {
@@ -279,9 +322,12 @@ export function fromLog(records: any[]): Conversation {
       items.push({ kind: 'turn', id: uid('end'), steps: r.event.steps ?? 0, reason: r.event.reason ?? 'done', seconds: Math.max(0, (r.t ?? 0) - turnAt) })
     } else if (r.rewind) {
       const keep = r.rewind.keep ?? 0
+      before = { items, marks }
       items = items.slice(0, marks[keep] ?? items.length)
       marks = marks.slice(0, keep)
-      note('Rewound to here.')
+      note('You went back to here.')
+    } else if (r.reset?.why === 'redone' && before) {
+      ;({ items, marks } = before)
     } else if (r.reset) {
       marks = (r.reset.messages ?? []).map(() => items.length)
       if (r.reset.why === 'compacted') note('The conversation was compacted.')

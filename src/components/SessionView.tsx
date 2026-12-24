@@ -43,7 +43,7 @@ export function Clock({ since }: { since: number }) {
   return <time>{clock(Date.now() - since)}</time>
 }
 
-export function SessionView({ meta, c, max, repo, answers, onSend, onCommand, onStop, onEnd }: {
+export function SessionView({ meta, c, max, repo, answers, draft, onSend, onCommand, onStop, onEnd }: {
   meta: SessionMeta
   c: Conversation
   /** The model's context window. */
@@ -51,6 +51,8 @@ export function SessionView({ meta, c, max, repo, answers, onSend, onCommand, on
   /** The git repository it works in, once that is known. */
   repo: Repo | undefined
   answers: Answers
+  /** Words to put in the message box, such as a request that was taken back. */
+  draft?: { text: string }
   onSend: (text: string, pictures: Picture[]) => void
   onCommand: (text: string) => void
   onStop: () => void
@@ -72,6 +74,7 @@ export function SessionView({ meta, c, max, repo, answers, onSend, onCommand, on
     return () => o.disconnect()
   }, [])
   const waiting = needsYou(c)
+  const requests = c.items.filter((it) => it.kind === 'user')
   const own = c.info?.worktree
   const mood = waiting ? 'waiting' : 'busy'
   const starting = meta.live && !c.info && !c.ended
@@ -107,7 +110,7 @@ export function SessionView({ meta, c, max, repo, answers, onSend, onCommand, on
         <PopupMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}
           entries={[
             { label: 'Compact the conversation', hint: 'A summary takes its place, to free the context', disabled: !meta.live || c.busy || !c.items.length, onSelect: () => onCommand('/compact') },
-            { label: 'Undo the last request', hint: 'Its file changes are put back too', disabled: !meta.live || c.busy || !c.items.length, onSelect: () => onCommand('/undo') },
+            { label: 'Undo the last request…', hint: 'What it did to the files is put back too', disabled: !answers.back || !requests.length, onSelect: () => answers.back!(requests[requests.length - 1].id) },
             'separator',
             { label: meta.live ? 'End conversation' : 'Close', hint: 'It stays saved', onSelect: onEnd },
           ]} />
@@ -123,7 +126,7 @@ export function SessionView({ meta, c, max, repo, answers, onSend, onCommand, on
         )}
         {todos.length > 0 && !(panel && tab === 'tasks') && (c.busy || todos.some((t) => t.status !== 'done')) && <TaskStrip todos={todos} />}
         {!c.busy && <NotRunning host={meta.host} profile={meta.profile} />}
-        <Composer busy={c.busy} sees={meta.sees} autoFocus onSend={onSend} onCommand={meta.live ? onCommand : undefined} onStop={onStop}
+        <Composer busy={c.busy} sees={meta.sees} autoFocus draft={draft} onSend={onSend} onCommand={meta.live ? onCommand : undefined} onStop={onStop}
           placeholder={c.busy ? 'Say something for when this turn ends' : meta.live && !c.ended ? 'What next? Type / for commands' : 'Carry this conversation on'}
           tools={
             <>
