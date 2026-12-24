@@ -134,15 +134,9 @@ No sandbox is perfect. Read what you approve, and use a throwaway machine for co
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-    phone(["Your phone"]) -. "your network or VPN" .-> shannon
-    you(["You"]) --> shannon["Shannon<br>the window: you see and decide"]
-    shannon --> betty["Betty<br>runs the agents: tools, sandbox, questions"]
-    shannon -- "SSH" --> betty2["Betty<br>on another computer"]
-    betty --> model["Your model server<br>llama.cpp, Ollama, vLLM, ..."]
-    betty2 --> model2["Its own model server"]
-```
+<p align="center">
+  <img src="docs/images/how-it-fits.svg" width="100%" alt="You use Shannon, the window where you see what happens and decide. Shannon talks to Betty on your computer, which runs the agent and asks you first. Betty talks to your model, in llama.cpp, Ollama, vLLM or another server. Over SSH, Shannon can also talk to Betty on another of your computers, with that computer's files and its own model. Your phone reaches Shannon over your own network or VPN.">
+</p>
 
 Shannon is only the window. Everything an agent does goes through [Betty](https://github.com/salty-sec/betty), a separate
 open source program that also works on its own in a terminal. The app is built on [Tauri](https://tauri.app): a Rust program
