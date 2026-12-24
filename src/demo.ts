@@ -211,6 +211,12 @@ export function answer(): (cmd: string, args: any) => Promise<unknown> {
         if (m.type === 'request') setTimeout(() => conversation(args.session, m.text), 500)
         if (m.type === 'approval') (void ev(args.session, { type: 'approval_given', id: m.id, allowed: m.answer !== 'no' }), answered?.())
         if (m.type === 'command' && m.text.startsWith('/mode')) void ev(args.session, { type: 'mode_changed', mode: m.text.slice(6) })
+        if (m.type === 'command' && m.text.startsWith('/rewind')) {
+          const lists = { files: [{ path: 'index.html', how: 'removed' }, { path: 'parse.py', how: 'put_back' }], left: [], cannot: ['If a command changed files that git ignores, or anything outside this folder, that stays as it is.'] }
+          if (m.text.includes('--look')) void ev(args.session, { type: 'rewind_plan', request: 1, requests_removed: 1, text: '', ...lists })
+          else void ev(args.session, { type: 'rewound', request: 1, requests_removed: 1, messages_removed: 9 }).then(() => (changed = m.text.includes('--keep-files'), changed ? undefined : ev(args.session, { type: 'files_put_back', ...lists })))
+        }
+        if (m.type === 'command' && m.text === '/redo') (changed = true), void ev(args.session, { type: 'redone', requests: 1, files: [], left: [] })
         if (m.type === 'command' && m.text.startsWith('/effort')) void ev(args.session, { type: 'effort_changed', effort: m.text.slice(8) })
         return null
       }

@@ -39,7 +39,8 @@ async function read(file: File): Promise<Picture | null> {
 
 const COMMANDS: [string, string][] = [
   ['/compact', 'Replace the conversation so far with a summary'],
-  ['/undo', 'Go back to before your last request, and put its files back'],
+  ['/undo', 'Go back to before your last request, and put the files back'],
+  ['/redo', 'Take the last undo back'],
   ['/rewind', 'List your requests, or go back to before one of them'],
   ['/goal', 'Keep working until this is true, judged after each turn'],
   ['/jobs', 'The commands running in the background'],

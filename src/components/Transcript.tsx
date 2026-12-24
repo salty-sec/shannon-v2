@@ -8,13 +8,17 @@ import { useFollow } from '../follow'
 import { duration, plural, shortPath } from '../format'
 import { highlight, renderMarkdown } from '../markdown'
 import { settings } from '../settings'
-import type { Conversation, Item } from '../state'
+import type { Conversation, Item, Put } from '../state'
 import { saying } from '../ui'
-import { IconCheck, IconChevron, IconX, toolFace } from './icons'
+import { IconCheck, IconChevron, IconUndo, IconX, toolFace } from './icons'
 
 export interface Answers {
   approve?: (id: string, answer: 'once' | 'session' | 'no', reason?: string) => void
   answer?: (id: string, text: string | string[]) => void
+  /** Go back to before one of the person's requests. */
+  back?: (id: string) => void
+  /** Take the last going back back. */
+  redo?: () => void
   plan?: (id: string, answer: 'go' | 'accept_edits' | 'keep_planning', feedback?: string) => void
 }
 type ToolItem = Extract<Item, { kind: 'tool' }>
@@ -224,10 +228,49 @@ const Thinking = memo(function Thinking({ it, live }: { it: Extract<Item, { kind
   )
 })
 
+/** What became of the files, a line for each kind. */
+export function PutList({ files = [], left = [], cannot = [], done }: Put & { done?: boolean }) {
+  const groups = ([['put_back', done ? 'Put back' : 'Goes back to how it was'], ['brought_back', done ? 'Brought back' : 'Comes back'], ['removed', done ? 'Removed, because new' : 'Goes away, because it’s new']] as const).map(([how, name]) => [name, files.filter((f) => f.how === how)] as const)
+  return (
+    <div className="put-list">
+      {groups.map(([name, list]) => list.length > 0 && <section key={name}><div className="label">{name}</div><ul>{list.map((f) => <li key={f.path}><code>{f.path}</code></li>)}</ul></section>)}
+      {left.length > 0 && <section><div className="label">{done ? 'Left as it is' : 'Stays as it is'}</div><ul>{left.map((f) => <li key={f.path}><code>{f.path}</code><small>{f.why}</small></li>)}</ul></section>}
+      {cannot.map((c) => <p key={c}>{c}</p>)}
+    </div>
+  )
+}
+
+function Back({ it, redo }: { it: Extract<Item, { kind: 'back' }>; redo?: () => void }) {
+  const [open, setOpen] = useState(false)
+  const n = it.files?.length ?? 0
+  const more = n > 0 || !!it.left?.length || !!it.cannot?.length
+  return (
+    <div className="card went-back">
+      <div>
+        <IconUndo size={15} />
+        <span><b>You went back to here.</b> {!it.files ? 'The files are as they were.' : n ? `${plural(n, 'file')} put back${it.left?.length ? `, ${it.left.length} left as ${it.left.length === 1 ? 'it is' : 'they are'}` : ''}.` : it.left?.length ? `${plural(it.left.length, 'file')} left as ${it.left.length === 1 ? 'it is' : 'they are'}.` : 'No files had to be put back.'}</span>
+        {more && <button className="link" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</button>}
+        {redo && <button className="btn small" onClick={redo}>Take it back</button>}
+      </div>
+      {open && <PutList {...it} done />}
+    </div>
+  )
+}
+
 function one(it: Exclude<Item, ToolItem>, answers: Answers, thinking: string): ReactNode {
   switch (it.kind) {
-    case 'user':
-      return <div key={it.id} className="said">{it.text}{it.pictures ? <small>{plural(it.pictures, 'picture')}</small> : null}</div>
+    case 'user': {
+      const said = <div key={it.id} className="said">{it.text}{it.pictures ? <small>{plural(it.pictures, 'picture')}</small> : null}</div>
+      if (!answers.back) return said
+      return (
+        <div key={it.id} className="said-row">
+          <button className="icon-btn" title="Go back to before this" aria-label="Go back to before this" onClick={() => answers.back!(it.id)}><IconUndo size={15} /></button>
+          {said}
+        </div>
+      )
+    }
+    case 'back':
+      return <Back key={it.id} it={it} redo={answers.redo} />
     case 'text':
       return it.text.trim() ? <Markdown key={it.id} text={it.text} streaming={it.streaming} /> : null
     case 'thinking':

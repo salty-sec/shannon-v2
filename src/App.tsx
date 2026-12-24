@@ -8,6 +8,7 @@ import type { Picture } from './components/Composer'
 import { Home, type Start } from './components/Home'
 import { Confirm } from './components/Menu'
 import { Panel } from './components/Panel'
+import { GoBack } from './components/GoBack'
 import { Guide } from './components/Guide'
 import { RoomQuestion, ServerQuestion, ServerSetup } from './components/Servers'
 import { SessionView, type SessionMeta } from './components/SessionView'
@@ -15,14 +16,14 @@ import { Settings } from './components/Settings'
 import { Sidebar, type SavedHere } from './components/Sidebar'
 import { Swarm } from './components/Swarm'
 import { Edges, TitleBar } from './components/TitleBar'
-import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconPlug, IconSidebar, IconSwarm, IconX } from './components/icons'
+import { IconNote, IconChat, IconGauge, IconGear, IconHome, IconMic, IconPalette, IconPower, IconPanelRight, IconPhone, IconPlug, IconSidebar, IconSwarm, IconUndo, IconX } from './components/icons'
 import { ago, titleOf } from './format'
 import { followAwake, look, machines, pick } from './machines'
 import { useRepo, worktreeName } from './repo'
 import { changeLook, machineName, settings } from './settings'
 import { using, wantStart, wantStop } from './servers'
 import { chime } from './sound'
-import { answered, apply, fresh, fromLog, type Conversation } from './state'
+import { answered, apply, fresh, fromEnd, fromLog, type Conversation } from './state'
 import { fromSnapshot, merge, naming, noSwarm, swarmApply, type SwarmView } from './team'
 import { openGuide, dismiss, openPanel, openSettings, say, ui } from './ui'
 
@@ -48,6 +49,9 @@ export default function App() {
   const [closing, setClosing] = useState(false)
   /** A folder that isn't there yet, and what to go on with if it's to be made. */
   const [missing, setMissing] = useState<{ start: Start; go: () => void } | null>(null)
+  /** Going back to before a request: in which conversation, how many requests from the end, and since when Betty was asked. */
+  const [going, setGoing] = useState<{ id: string; back: number; text: string } | null>(null)
+  const [draft, setDraft] = useState<{ id: string; text: string }>()
   const swarmOn = useRef(false)
   const reachable = machines.use()
   const conf = settings.use()
@@ -209,11 +213,11 @@ export default function App() {
     }
   }, [])
 
-  /** Send in a conversation whose Betty isn't running: start one that carries it on first. */
-  const carryOn = useCallback(async (meta: SessionMeta, text: string, pictures: Picture[]) => {
+  /** Start a Betty that carries on a conversation whose own isn't running. Returns its new id. */
+  const wake = useCallback(async (meta: SessionMeta): Promise<string | undefined> => {
     const status = machines.get()[meta.host] ?? (await look(meta.host, true))
     const p = pick(status.profiles, status.profiles.find((x) => x.display === meta.profile || x.name === meta.profile)?.name)
-    if (!p) return say(status.error ?? 'There’s no model to carry it on with.')
+    if (!p) return void say(status.error ?? 'There’s no model to carry it on with.')
     if (p.display !== meta.profile && p.name !== meta.profile) say(`${meta.profile} isn’t there, so ${p.display ?? p.name} carries it on.`, 'good')
     try {
       const old = now.current.convs[meta.id] ?? fresh()
@@ -226,11 +230,28 @@ export default function App() {
       })
       setSessions((all) => all.filter((m) => m.id !== id).map((m) => (m.id === meta.id ? { ...m, id, live: true, sees: p.vision, profile: p.display ?? p.name } : m)))
       setActive(id)
-      request(id, text, pictures)
+      return id
     } catch (e) {
       say(String(e))
     }
-  }, [request])
+  }, [])
+  const carryOn = useCallback(async (meta: SessionMeta, text: string, pictures: Picture[]) => {
+    const id = await wake(meta)
+    if (id) request(id, text, pictures)
+  }, [wake, request])
+
+  /** Ask what going back to before a request would do; the box shows it. */
+  const goBack = useCallback(async (meta: SessionMeta, item: string) => {
+    const c = now.current.convs[meta.id]
+    const it = c?.items.find((x) => x.id === item)
+    if (!c || it?.kind !== 'user') return
+    const back = fromEnd(c.items, item)
+    const id = meta.live && !c.ended ? meta.id : await wake(meta)
+    if (!id) return
+    setConvs((all) => ({ ...all, [id]: { ...(all[id] ?? fresh()), plan: undefined } }))
+    setGoing({ id, back, text: it.text })
+    send(id, { type: 'command', text: `/rewind -${back} --look` })
+  }, [wake, send])
 
   const end = useCallback(async (id: string) => {
     if (now.current.sessions.find((s) => s.id === id)?.live) await api.stopSession(id).catch(() => {})
@@ -325,7 +346,11 @@ export default function App() {
       for (const [tab, name] of [['tasks', 'Tasks'], ['context', 'Context'], ['changes', 'Changed files'], ['preview', 'Preview']] as const) list.push({ id: `tab-${tab}`, group: 'This conversation', title: `Show ${name.toLowerCase()}`, icon: <IconPanelRight size={15} />, run: () => openPanel(tab) })
       if (live && !c.busy) {
         list.push({ id: 'compact', group: 'This conversation', title: 'Compact it', hint: 'a summary takes its place', icon: <IconGauge size={15} />, run: () => send(active, { type: 'command', text: '/compact' }) })
-        list.push({ id: 'undo', group: 'This conversation', title: 'Undo the last request', hint: 'and its file changes', icon: <IconGauge size={15} />, run: () => send(active, { type: 'command', text: '/undo' }) })
+        list.push({ id: 'undo', group: 'This conversation', title: 'Undo the last request…', hint: 'and what it did to the files', icon: <IconUndo size={15} />, run: () => {
+          const last = c.items.findLast((it) => it.kind === 'user')
+          const meta = sessions.find((s) => s.id === active)
+          if (last && meta) void goBack(meta, last.id)
+        } })
       }
     }
     list.push(
@@ -349,7 +374,7 @@ export default function App() {
     const shown = new Set(sessions.map((s) => s.saved))
     for (const s of saved.filter((x) => !shown.has(x.id)).slice(0, 60)) list.push({ id: `h-${s.host}-${s.id}`, group: 'Saved conversations', title: titleOf(s.first), hint: `${ago(s.changed * 1000)}, ${machineName(s.host)}`, icon: <IconChat size={15} />, keywords: `${s.cwd} ${s.model}`, run: () => void openSaved(s) })
     return list
-  }, [dialog, sessions, saved, active, convs, swarm.running, conf, send, openSaved])
+  }, [dialog, sessions, saved, active, convs, swarm.running, conf, send, openSaved, goBack])
 
   const meta = sessions.find((s) => s.id === active)
   const c = meta ? (convs[meta.id] ?? fresh(meta.mode)) : undefined
@@ -377,9 +402,11 @@ export default function App() {
         ) : meta && c ? (
           <>
             <SessionView key={meta.id} meta={meta} c={c} max={max} repo={repo} onEnd={() => void end(meta.id)} onCommand={command}
-              onSend={ask}
+              onSend={ask} draft={draft?.id === meta.id ? draft : undefined}
               onStop={() => send(meta.id, { type: 'cancel' })}
               answers={{
+                back: c.busy || c.waiting.length ? undefined : (id) => void goBack(meta, id),
+                redo: c.cut && !c.busy ? () => (send(meta.id, { type: 'command', text: '/redo' }), setDraft({ id: meta.id, text: '' })) : undefined,
                 approve: (id, answer, reason) => send(meta.id, { type: 'approval', id, answer, ...(reason ? { reason } : {}) }),
                 answer: (id, text) => {
                   send(meta.id, { type: 'answer', id, text })
@@ -403,6 +430,14 @@ export default function App() {
       <RoomQuestion />
       <Guide />
       {dialog === 'commands' && <CommandPalette commands={commands} onClose={() => ui.dialog.set(null)} />}
+      {going && convs[going.id] && (
+        <GoBack text={going.text} requests={going.back} plan={convs[going.id].plan} onCancel={() => setGoing(null)}
+          onGo={(files) => {
+            send(going.id, { type: 'command', text: `/rewind -${going.back}${files ? '' : ' --keep-files'}` })
+            setDraft({ id: going.id, text: going.text })
+            setGoing(null)
+          }} />
+      )}
       {missing && (
         <Confirm title="Make this folder?" action="Make it and start" danger={false} onCancel={() => setMissing(null)} onConfirm={() => (setMissing(null), missing.go())}
           body={<p>There’s no <code>{missing.start.cwd}</code> on {machineName(missing.start.host)} yet.</p>} />

@@ -1,6 +1,6 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery, away, tools and git need no
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery, away, tools, git and rewind need no
 // real model: tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
 import { api, type VoiceConfig } from './api'
@@ -87,6 +87,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.late && wants('away')) await awayPart()
     if (o.late && wants('tools')) await toolsPart()
     if (o.late && wants('git')) await gitPart()
+    if (o.late && wants('rewind')) await rewindPart()
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
@@ -309,26 +310,75 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await sleep(200)
   }
 
-  async function gitPart() {
-    const repo = `${o.folder}/converter`
-    const chip = () => $('.branch')?.textContent?.trim() ?? ''
-    const act = (name: string) => byText('.repo-act .btn', name) as HTMLButtonElement | undefined
-    const ask = async (text: string) => {
-      const turns = $$('.turn').length
-      fill(await until('the message box', () => $<HTMLTextAreaElement>('.composer textarea'), 0.2), text)
-      await sleep(100)
-      enter($('.composer textarea')!)
-      return () => until(`the end of "${text}"`, () => $$('.turn').length > turns, 1)
-    }
-    const allow = async (what: string) => (await until(`the question about ${what}`, () => byText('.ask.in-tool .btn', 'Allow'), 0.5)).click()
-
-    // A conversation in a worktree of its own.
+  async function inFolder(folder: string) {
     await until('the models to be listed', () => $$('.pick').some((b) => b.title === 'The model'), 1)
     $$('.pick').find((b) => b.title.startsWith('The folder'))!.click()
     ;(await until('the folder menu', () => byText('.popup-menu button', 'Type a path'), 0.2)).click()
     const path = await until('the folder box', () => $<HTMLInputElement>('input.path'), 0.2)
-    fill(path, repo)
+    fill(path, folder)
     path.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+  }
+
+  /** Ask for something; what it returns waits for the end of it. */
+  async function ask(text: string) {
+    const turns = $$('.turn').length
+    fill(await until('the message box', () => $<HTMLTextAreaElement>('.composer textarea'), 0.2), text)
+    await sleep(100)
+    enter($('.composer textarea')!)
+    return () => until(`the end of "${text}"`, () => $$('.turn').length > turns, 1)
+  }
+
+  async function rewindPart() {
+    const request = 'Print the answer as JSON when it is asked for with --json, and test it'
+    const box = () => $<HTMLTextAreaElement>('.composer textarea')!
+    await inFolder(`${o.folder}/converter`)
+    await choose('What it may do without asking', 'Accept edits')
+    if (!ui.panel.get()) ui.panel.set(true)
+    ui.tab.set('changes')
+    const first = await ask(request)
+    ;(await until('the question about the commit', () => byText('.ask.in-tool .btn', 'Allow'), 0.5)).click()
+    await first()
+    // The owner writes in the README meanwhile (tests/run.sh).
+    await until('the owner’s own line', () => /A line of my own/.test($('.panel')?.textContent ?? '') || (window.dispatchEvent(new Event('focus')), false), 0.3)
+    await ask('Show four decimals').then((end) => end())
+
+    // Closed, and opened again from the saved ones: Betty starts anew.
+    byText('.side-item.two', request.slice(0, 20))!.querySelector<HTMLElement>('.icon-btn')!.click()
+    ;(await until('the menu', () => byText('.popup-menu button', 'End conversation'), 0.2)).click()
+    ;(await until('the saved conversation', () => $$('.side-list button.side-item.two').find((b) => b.textContent?.startsWith(request.slice(0, 20))), 0.5)).click()
+    await until('what was said', () => $$('.said').length === 2, 0.3)
+    $$('.said-row .icon-btn')[0].click()
+    await until('what going back would do', () => $('.go-back .put-list'), 0.5)
+    const lists = words('.go-back .put-list section').join(' ; ')
+    await check('what commands changed would go back', /how it was\s?convert\.py/.test(lists) && /new\s?test_convert\.py/.test(lists), lists)
+    await check('what the owner changed stays, and it says why', /Stays as it is\s?README\.md.*changed/.test(lists))
+    await check('it says that the commit stays', /What git did stays/.test(words('.go-back .put-list p').join()))
+    await both('before')
+    byText('.go-back .btn', 'Go back')!.click()
+    await until('to be back', () => /2 files put back, 1 left/.test($('.went-back')?.textContent ?? ''), 0.3)
+    await check('the conversation is cut, and the request is in the message box', !$('.said') && box().value === request, box().value)
+    await both('after')
+    byText('.went-back .btn', 'Take it back')!.click()
+    await until('all of it again', () => $$('.said').length === 2 && !$('.went-back'), 0.3)
+    await until('the changes again', () => /convert\.py/.test(words('.changed').join()), 0.3)
+    await check('taken back, everything is there again', box().value === '' && $$('.tool').length > 3)
+    // Only the last one, then the first.
+    for (const [i, left] of [[1, 1], [0, 0]]) {
+      $$('.said-row .icon-btn')[i].click()
+      ;(await until('the way back', () => { const b = byText('.go-back .btn', 'Go back') as HTMLButtonElement | undefined; return b && !b.disabled && b }, 0.5)).click()
+      await until('to be back again', () => $$('.said').length === left && $('.went-back'), 0.3)
+    }
+    await check('one after the other works too', true, words('.went-back').join(' ; '))
+  }
+
+  async function gitPart() {
+    const repo = `${o.folder}/converter`
+    const chip = () => $('.branch')?.textContent?.trim() ?? ''
+    const act = (name: string) => byText('.repo-act .btn', name) as HTMLButtonElement | undefined
+    const allow = async (what: string) => (await until(`the question about ${what}`, () => byText('.ask.in-tool .btn', 'Allow'), 0.5)).click()
+
+    // A conversation in a worktree of its own.
+    await inFolder(repo)
     const pick = await until('the branch', () => $$('.pick').find((b) => b.title === 'Where its changes go'), 0.3)
     await check('the folder’s branch is shown', pick.textContent?.trim() === 'main', pick.textContent ?? '')
     await choose('What it may do without asking', 'Accept edits')

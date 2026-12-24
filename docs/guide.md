@@ -133,8 +133,27 @@ folder, and have no network. Where the sandbox can't work, and for a command tha
 first. [Betty's page about it](https://github.com/salty-sec/betty/blob/main/docs/permissions-and-sandbox.md) says exactly
 what is protected, and how to be asked about every command anyway.
 
-Changed your mind afterwards? **Undo the last request**, under the **…** button at the top, takes back your last message
-and puts the files that Betty's tools changed back as they were. What a command changed stays changed.
+## Going back
+
+![A box that says what going back would do: one file goes back, a new one is removed, and one stays because its owner changed it](images/go-back.webp)
+
+Didn't like how it went? Point at one of your messages and press the arrow beside it. Shannon shows what going back to
+before that message would do, and changes nothing until you press **Go back**:
+
+- **The files** become what they were, whether the model edited them or a command changed them. New ones are removed, and
+  deleted ones come back. With **Only the conversation**, the files stay as they are now.
+- **What you changed yourself is left alone.** The box names those files.
+- **Some things can't be undone**, such as commits, files that git ignores, and what a command did outside the project's
+  folder. The box says so when it matters. [Betty's page about it](https://github.com/salty-sec/betty/blob/main/docs/rewind.md)
+  has the whole list.
+
+Your message is back in the message box, so you can change it and send it again. **Take it back** undoes the going back,
+until you send something.
+
+![After going back, in the light theme: two files put back, one left as it is, and a button to take that back](images/went-back.webp)
+
+This works in conversations that you closed, too. **Undo the last request**, under the **…** button at the top, is the same
+for your latest message.
 
 ## The side panel
 
