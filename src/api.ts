@@ -91,6 +91,8 @@ export interface BoardMessage {
   text: string
   kind: 'message' | 'system' | 'note' | 'question' | 'answer' | 'task'
   task?: number
+  /** The agents who have read it (an older Shannon doesn't say). */
+  read?: string[]
 }
 
 /** A piece of work on the team's shared list. */

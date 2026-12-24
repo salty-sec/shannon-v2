@@ -31,6 +31,8 @@ const MAX_FILES: usize = 512_000_000;
 /// A file longer than this, in bytes, is shown with a word on saving it instead: it is a good part of a small context.
 const LONG_FILE: usize = 6_000;
 const ACTIVITY_KEPT: usize = 60;
+/// An answer to board_read up to this size, in bytes, reaches the model whole.
+const SURELY_READ: usize = 10_000;
 
 pub fn now() -> f64 {
     SystemTime::now()
@@ -66,6 +68,8 @@ pub struct AgentInfo {
     pub context_max: u64,
     /// Whether it can open web pages (its Betty found a browser), once it has said which tools it has.
     pub pages: Option<bool>,
+    /// Whether a message reaches it between two steps of its work. With an older Betty it waits for the turn to end.
+    pub hears_at_work: bool,
     /// When the agent last showed a sign of life (seconds since the epoch).
     pub last_heard: f64,
     /// A question it asked and is waiting on, with who it was put to.
@@ -139,6 +143,8 @@ pub struct Message {
     /// The task a `task` message is about.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<u64>,
+    /// The agents who have read it.
+    pub read: Vec<String>,
 }
 
 /// One piece of work on the team's shared list.
@@ -413,6 +419,7 @@ impl Board {
             text: text.chars().take(MAX_TEXT).collect(),
             kind: kind.into(),
             task,
+            read: Vec::new(),
         };
         g.next_id += 1;
         g.messages.push(m.clone());
@@ -420,6 +427,57 @@ impl Board {
         self.emit(json!({"type": "message", "message": m}));
         let _ = self.deliver.send(m.clone());
         m
+    }
+
+    /// An agent has read these messages. The app is sent them again, to show which ones still wait to be read.
+    pub fn has_read(&self, agent: &str, ids: &[u64]) {
+        let mut g = self.inner.lock().unwrap();
+        let mut news = Vec::new();
+        for m in g.messages.iter_mut().filter(|m| ids.contains(&m.id)) {
+            if m.from != agent && !m.read.iter().any(|r| r == agent) {
+                m.read.push(agent.into());
+                news.push(m.clone());
+            }
+        }
+        drop(g);
+        for m in news {
+            self.emit(json!({"type": "message", "message": m}));
+        }
+    }
+
+    pub fn was_read(&self, agent: &str, id: u64) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.messages
+            .iter()
+            .any(|m| m.id == id && m.read.iter().any(|r| r == agent))
+    }
+
+    /// When an agent will read what was just put on the board for it, for whoever put it there. Empty when that is now.
+    fn when_read(&self, from: &str, to: &str) -> String {
+        let g = self.inner.lock().unwrap();
+        let Some(a) = g.agents.get(to) else {
+            return String::new();
+        };
+        // It is waiting for just this.
+        if a.question.as_ref().is_some_and(|q| q.to == from) {
+            return String::new();
+        }
+        let when = match a.status.as_str() {
+            "working" if a.hears_at_work => {
+                "is at work, and reads this as soon as its current step is done"
+            }
+            "working" => "is at work, and reads this when its turn ends",
+            "starting" | "recovering" => "reads this when it is ready",
+            "stalled" | "down" | "error" => {
+                return format!(
+                    " {} is {}, and reads this only if it comes back.",
+                    a.title(),
+                    a.status
+                );
+            }
+            _ => return String::new(),
+        };
+        format!(" {} {when}.", a.title())
     }
 
     /// Give an agent a piece of work: it goes on the shared list, and to the agent as a message (unless it's giving
@@ -683,9 +741,10 @@ impl Board {
                 if text.trim().is_empty() {
                     return ("The message is empty.".into(), true);
                 }
+                let when = self.when_read(agent, &to);
                 let m = self.post(agent, &to, &text, "message");
                 (
-                    format!("Posted message {} to {}.", m.id, self.called(&to)),
+                    format!("Posted message {} to {}.{when}", m.id, self.called(&to)),
                     false,
                 )
             }
@@ -704,13 +763,14 @@ impl Board {
                         true,
                     );
                 };
+                let when = self.when_read(agent, &to);
                 let t = self.assign(agent, &to, &title, &s("detail"));
                 (
                     if to == agent {
                         format!("Task {} is on the list, and it's yours.", t.id)
                     } else {
                         format!(
-                            "Task {} is on the list, and {} has it.",
+                            "Task {} is on the list, and {} has it.{when}",
                             t.id,
                             self.called(&to)
                         )
@@ -835,6 +895,14 @@ impl Board {
                     })
                     .collect::<Vec<_>>()
                     .join("\n\n");
+                // A long answer may be cut in the middle before the model sees it, so that says nothing on what it read.
+                let ids: Vec<u64> = if text.len() <= SURELY_READ {
+                    mine[start..].iter().map(|m| m.id).collect()
+                } else {
+                    Vec::new()
+                };
+                drop(g);
+                self.has_read(agent, &ids);
                 (text, false)
             }
             "board_agents" => {
@@ -1328,5 +1396,39 @@ mod tests {
                 .0
                 .contains("(one, who is down)")
         );
+    }
+
+    #[test]
+    fn a_sender_hears_when_its_message_will_be_read() {
+        let (b, _rx) = board();
+        let post = |status: &str, hears: bool| {
+            b.update("one", |a| {
+                a.status = status.into();
+                a.hears_at_work = hears;
+            });
+            b.call(
+                "lead",
+                "board_post",
+                &json!({"to": "one", "text": "deliver now"}),
+            )
+            .0
+        };
+        assert!(!post("idle", true).contains("reads this"));
+        assert!(post("working", true).ends_with("reads this as soon as its current step is done."));
+        assert!(post("working", false).ends_with("reads this when its turn ends."));
+        assert!(post("down", true).ends_with("is down, and reads this only if it comes back."));
+    }
+
+    #[test]
+    fn what_was_read_on_the_board_is_known_to_be_read() {
+        let (b, _rx) = board();
+        let m = b.post("lead", "one", "deliver now", "message");
+        assert!(!b.was_read("one", m.id));
+        b.call("one", "board_read", &json!({}));
+        assert!(b.was_read("one", m.id) && !b.was_read("lead", m.id));
+        // One that may have been cut on its way to the model doesn't count.
+        let long = b.post("lead", "one", &"x".repeat(SURELY_READ), "message");
+        b.call("one", "board_read", &json!({}));
+        assert!(!b.was_read("one", long.id));
     }
 }

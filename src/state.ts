@@ -13,6 +13,8 @@ export interface Approval {
 
 export type Item =
   | { kind: 'user'; id: string; text: string; pictures?: number }
+  /** Something it was told while it worked: no request of its own, so going back doesn't count it. */
+  | { kind: 'told'; id: string; text: string; pictures?: number }
   | { kind: 'text'; id: string; text: string; streaming: boolean }
   | { kind: 'thinking'; id: string; text: string; streaming: boolean }
   | {
@@ -150,6 +152,9 @@ export function apply(c: Conversation, e: BettyEvent): Conversation {
       const at = c.waiting.indexOf(text)
       return { ...c, busy: true, cut: undefined, since: when(e), steps: 0, waiting: at < 0 ? c.waiting : c.waiting.filter((_, i) => i !== at), items: [...settle(c.items), { kind: 'user', id: uid('u'), text }] }
     }
+    case 'message_read':
+      // The ones that start a turn come with it.
+      return e.while_working ? { ...c, items: [...settle(c.items), { kind: 'told', id: uid('u'), text: e.text ?? '' }] } : c
     case 'thinking': {
       const last = c.items[c.items.length - 1]
       if (last?.kind === 'thinking' && last.streaming) {
@@ -297,6 +302,7 @@ export function fromLog(records: any[]): Conversation {
         const text = (m.content ?? []).filter((p: any) => p.type === 'text').map((p: any) => p.text).join('\n')
         const pictures = (m.content ?? []).filter((p: any) => p.type === 'image').length
         if (m.origin === 'summary') note('The conversation was compacted: this summary took its place.', text)
+        else if (m.origin === 'while_working') items.push({ kind: 'told', id: uid('u'), text, ...(pictures ? { pictures } : {}) })
         else if (m.origin) note('A hook sent the model back to work.', text)
         else {
           items.push({ kind: 'user', id: uid('u'), text, ...(pictures ? { pictures } : {}) })

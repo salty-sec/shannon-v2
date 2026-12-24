@@ -116,18 +116,18 @@ comes from `~/.config/shannon-v2/selftest.json`:
 
 The conversation part approves what the model asks for, so give it a folder that holds nothing you need.
 
-Nine parts need no model at all. `tests/run.sh` runs them with stand-ins for the model servers, the speech server and the
+Ten parts need no model at all. `tests/run.sh` runs them with stand-ins for the model servers, the speech server and the
 microphone, in folders of their own, so nothing of yours is used or changed:
 
 ```sh
 (cd src-tauri && cargo build)      # a development build, and Betty on your PATH
 npm run dev &                      # the interface
-tests/run.sh                       # all nine, side by side; or one of them: tests/run.sh recovery
+tests/run.sh                       # all ten, side by side; or one of them: tests/run.sh recovery
 ```
 
 `names` renames agents while their swarm runs, `servers` starts and stops model servers (one of them broken), `voice`
-talks into every kind of message box, `files` hands a sound from one agent to another and plays it, `recovery` starts a swarm
-whose models are off, then makes one crash and one hang, and `away` takes away an agent's Betty, its computer (a stand-in
+talks into every kind of message box, `files` hands a sound from one agent to another and plays it, `messages`
+writes to an agent at work, lets a turn run out of steps and fills a context, `recovery` starts a swarm whose models are off, then makes one crash and one hang, and `away` takes away an agent's Betty, its computer (a stand-in
 for `ssh` plays that one) and its model. `tools` adds an MCP server from a stand-in registry, here and on that computer.
 `git` has one conversation work in a worktree of its own and another in the folder, settles the line that both changed,
 and brings the work in. `rewind` closes a conversation, opens it again, goes back to before its first request, and

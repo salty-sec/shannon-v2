@@ -340,6 +340,7 @@ impl Swarm {
             l.agent = None;
             l.care.cut_off |= l.busy;
             l.busy = false;
+            l.take_back();
             l.care.went_down |= l.care.well;
             l.ready = false;
             l.care.waiting = false;
@@ -680,7 +681,7 @@ impl Swarm {
     }
 
     /// Say something on the board for the person's eyes; it goes to no agent.
-    fn to_person(&self, text: &str) {
+    pub(super) fn to_person(&self, text: &str) {
         self.board.post("board", "person", text, "note");
     }
 }
