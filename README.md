@@ -135,7 +135,7 @@ No sandbox is perfect. Read what you approve, and use a throwaway machine for co
 ## How it fits together
 
 <p align="center">
-  <img src="docs/images/how-it-fits.svg" width="100%" alt="You use Shannon, the window where you see what happens and decide. Shannon talks to Betty on your computer, which runs the agent and asks you first. Betty talks to your model, in llama.cpp, Ollama, vLLM or another server. Over SSH, Shannon can also talk to Betty on another of your computers, with that computer's files and its own model. Your phone reaches Shannon over your own network or VPN.">
+  <img src="docs/images/how-it-fits.svg" width="100%" alt="You use Shannon, the window where you see what happens and decide. Shannon talks to Betty on your computer, which runs the agent, keeps its commands in a sandbox and asks you when it needs your yes. Betty talks to your model, in llama.cpp, Ollama, vLLM or another server. Over SSH, Shannon can also talk to Betty on another of your computers, with that computer's files and its own model. Your phone reaches Shannon over your own network or VPN.">
 </p>
 
 Shannon is only the window. Everything an agent does goes through [Betty](https://github.com/salty-sec/betty), a separate
