@@ -269,6 +269,8 @@ function one(it: Exclude<Item, ToolItem>, answers: Answers, thinking: string): R
         </div>
       )
     }
+    case 'told':
+      return <div key={it.id} className="said told">{it.text}<small>{it.pictures ? `${plural(it.pictures, 'picture')}, ` : ''}read while it worked</small></div>
     case 'back':
       return <Back key={it.id} it={it} redo={answers.redo} />
     case 'text':

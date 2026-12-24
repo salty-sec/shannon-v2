@@ -32,7 +32,8 @@ export function swarmApply(v: SwarmView, e: SwarmEvent): SwarmView {
     case 'agent':
       return { ...v, agents: { ...v.agents, [e.agent.name]: e.agent } }
     case 'message':
-      return v.messages.some((m) => m.id === e.message.id) ? v : { ...v, messages: [...v.messages, e.message] }
+      // It comes again when somebody has read it.
+      return { ...v, messages: v.messages.some((m) => m.id === e.message.id) ? v.messages.map((m) => (m.id === e.message.id ? e.message : m)) : [...v.messages, e.message] }
     case 'task':
       return { ...v, tasks: { ...v.tasks, [e.task.id]: e.task } }
     case 'file':
@@ -48,9 +49,10 @@ export function swarmApply(v: SwarmView, e: SwarmEvent): SwarmView {
 /** The snapshot Start returned, with whatever came in after it was taken. */
 export function merge(s: SwarmView, since: SwarmView): SwarmView {
   const seen = new Set(s.messages.map((m) => m.id))
+  const later = new Map(since.messages.map((m) => [m.id, m]))
   return {
     ...s,
-    messages: [...s.messages, ...since.messages.filter((m) => !seen.has(m.id))].sort((a, b) => a.id - b.id),
+    messages: [...s.messages.map((m) => later.get(m.id) ?? m), ...since.messages.filter((m) => !seen.has(m.id))].sort((a, b) => a.id - b.id),
     tasks: { ...s.tasks, ...since.tasks },
     files: { ...s.files, ...since.files },
   }
@@ -58,6 +60,10 @@ export function merge(s: SwarmView, since: SwarmView): SwarmView {
 
 /** The team in the order it's shown: whoever coordinates first, then as it was set up. */
 export const inOrder = (agents: BoardAgent[]) => [...agents].sort((a, b) => (a.role === 'coordinator' ? -1 : b.role === 'coordinator' ? 1 : a.seat - b.seat))
+
+/** Who a message is for and hasn't read it yet. An agent at work reads what is new once its current step is done. */
+export const unread = (m: BoardMessage, names: string[]) =>
+  !m.read || m.from === 'board' || m.to === 'person' ? [] : (m.to === 'all' ? names.filter((n) => n !== m.from) : [m.to]).filter((n) => !m.read!.includes(n))
 
 /** Each agent's colour (a class, .who-N in styles.css) and its face, by its place in the team. */
 const FACES: Companion[] = ['professor', 'cat', 'snail', 'armadillo', 'spider', 'shrimp']

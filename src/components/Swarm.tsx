@@ -11,7 +11,7 @@ import { useMachine } from '../machines'
 import { setup } from '../servers'
 import { settings } from '../settings'
 import { doing, fresh, todosOf, type Conversation } from '../state'
-import { faceOf, inOrder, nameable, naming, unwell, whoClass, type Naming, type SwarmView } from '../team'
+import { faceOf, inOrder, nameable, naming, unwell, whoClass, type Naming, type SwarmView, unread } from '../team'
 import { openGuide, say, saying, ui } from '../ui'
 import { Composer } from './Composer'
 import { Buddy } from './Crew'
@@ -110,22 +110,24 @@ export function Wire({ names, messages }: { names: string[]; messages: BoardMess
 export const Message = memo(function Message({ m, names, who, answer }: { m: BoardMessage; names: string[]; who: Naming; answer?: { options: string[]; onPick: (t: string) => void } }) {
   const [open, setOpen] = useState(false)
   // The board posts an agent's last words for it when it forgot to (src-tauri/src/swarm.rs).
-  const text = m.text.replace(/\n*\(posted for [^\n]+, which ended its turn without posting\)\s*$/, '')
+  const text = m.text.replace(/\n*\(posted for [^\n]+, (?:which ended its turn without posting|whose answer was cut off)\)\s*$/, '')
   // What's said to the person is what they're waiting for: that is never cut short.
   const long = m.to !== 'person' && (text.length > 900 || text.split('\n').length > 16)
   const time = new Date(m.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const waits = unread(m, names)
+  const notRead = waits.length > 0 && <i className="unread" title="An agent at work reads what is new as soon as its current step is done.">{m.to === 'all' ? `not read yet by ${waits.map(who).join(', ')}` : 'not read yet'}</i>
   if (m.kind === 'system' || m.kind === 'note') return <div className={`bm system ${m.kind}`}><IconList size={12} /> <span>{m.text}</span><time>{time}</time></div>
   if (m.kind === 'task') {
     const [first, ...rest] = m.text.split('\n')
     return (
       <div className={`bm task ${whoClass(names, m.from)}`}>
-        <Mark status="pending" /> <span><b>{who(m.from)}</b> to <b>{who(m.to)}</b>: {first}{rest.length > 0 && <details><summary>Details</summary><Markdown text={rest.join('\n').trim()} /></details>}</span><time>{time}</time>
+        <Mark status="pending" /> <span><b>{who(m.from)}</b> to <b>{who(m.to)}</b>: {first}{rest.length > 0 && <details><summary>Details</summary><Markdown text={rest.join('\n').trim()} /></details>} {notRead}</span><time>{time}</time>
       </div>
     )
   }
   return (
     <div className={`bm ${m.kind} ${whoClass(names, m.from)}`}>
-      <div className="bm-who"><b>{who(m.from)}</b> <span>to {who(m.to)}{m.kind === 'question' ? ', a question' : m.kind === 'answer' ? ', an answer' : text !== m.text ? ', as its turn ended' : ''}</span><time>{time}</time></div>
+      <div className="bm-who"><b>{who(m.from)}</b> <span>to {who(m.to)}{m.kind === 'question' ? ', a question' : m.kind === 'answer' ? ', an answer' : text !== m.text ? ', as its turn ended' : ''}</span>{notRead}<time>{time}</time></div>
       <div className={`bm-text${long && !open ? ' cut' : ''}`}><Markdown text={text} /></div>
       {long && <button className="link" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show all of it'}</button>}
       {answer && answer.options.length > 0 && <div className="ask-row">{answer.options.map((o) => <button key={o} className="btn" onClick={() => answer.onPick(o)}>{o}</button>)}</div>}

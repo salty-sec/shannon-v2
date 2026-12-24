@@ -2,10 +2,11 @@
 //!
 //! Shannon runs every agent itself (Betty over SSH for another computer), so it sees all of each agent's events: the
 //! app can show any agent's whole conversation, and the board knows how full each agent's context is and when it
-//! last showed a sign of life. Messages on the board become an agent's next request; a question an agent asks goes to
-//! whoever it reports to, and their reply comes back as the answer. When an agent goes down, or its model server does,
-//! it is brought back where that can be done (recovery.rs); when it can't, or it stalls (nothing from it for a while
-//! mid-turn), the board tells the coordinator, so nobody waits on it.
+//! last showed a sign of life. A message on the board becomes an agent's next request, or reaches it between two steps
+//! when it is at work; a question an agent asks goes to whoever it reports to, and their reply comes back as the
+//! answer. When an agent goes down, or its model server does, it is brought back where that can be done (recovery.rs);
+//! when it can't, or it stalls (nothing from it for a while mid-turn), the board tells the coordinator, so nobody waits
+//! on it.
 
 mod recovery;
 
@@ -80,6 +81,9 @@ board and gives you tasks there.
 - After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
   when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
   over and over.
+- What you post to an agent at work reaches it as soon as its current step is done, and it doesn't have to finish
+  first: to change a piece, or to have it handed over as it is, say so. What comes for you while you work is shown to
+  you between two steps in the same way. The newest word counts.
 - Agents differ in speed. One that board_agents shows as working and heard from recently is busy, not stuck; give
   the slower ones the pieces that reward careful thought. One that is starting or recovering gets its messages when it
   is ready, so its piece can wait for it. One that is down, stalled or in error won't answer: do its piece yourself or
@@ -115,6 +119,8 @@ tasks there.
 - The others can't see this folder; files from them come through board_get_file (`save_as` puts one in your folder).
 - If the task is unclear, ask `{coordinator}` (your question tool reaches them) rather than guessing. If it can't be
   done, mark it blocked with board_task and say why.
+- What comes for you while you work is shown to you between two steps. The newest word counts: when it changes what is
+  asked, or asks you to hand over now, do that first.
 - After reporting, end your turn. You are woken when the next message arrives for you.
 - Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
   whoever it goes to.";
@@ -123,6 +129,85 @@ tasks there.
 const SENDING: &str = "
 - When a finished file is something the person will want to keep (a report, a picture, an archive, a build), send it to
   them with the send_file tool. Only the finished ones: work in progress stays on the board.";
+
+/// What an agent is told when its turn has had as many steps as Betty gives one. The first thing is to hand over: an agent
+/// that got this far has usually had something usable for a long time.
+const OUT_OF_STEPS: &str = "Your turn was ended because it had run for as many steps as one turn may. Nothing is lost: \
+     everything before this is still here. First hand over what is usable now, finished or not (board_put_file, and a \
+     line on the board that says what works and what doesn't yet). Then carry on with what is left.";
+
+/// How often in a row it goes on by itself after that.
+const MORE_TURNS: u32 = 2;
+
+/// How long a message waited before its reader is told so, in seconds. By then the work may have moved on.
+const OLD: f64 = 300.0;
+
+/// The most of a task's detail, and of a message, that an agent is reminded of, and how many messages.
+const TASK_AGAIN: usize = 6_000;
+const MESSAGE_AGAIN: usize = 2_000;
+const MESSAGES_AGAIN: usize = 3;
+
+/// Something written to an agent's Betty that its model hasn't been given yet.
+struct Sent {
+    id: String,
+    messages: Vec<Message>,
+    /// The tasks it tells of in full.
+    tasks: Vec<u64>,
+    /// It is a request, so the turn that starts is the sign that it was read; for the rest its Betty says so.
+    request: bool,
+    /// It has the agent go on with what it was doing.
+    carries_on: bool,
+}
+
+/// A text an agent was sent before, for reminding it: the beginning, when it is long.
+fn again(text: &str, most: usize) -> String {
+    let text = text.trim();
+    let shown = board::beginning(text, most);
+    if shown.len() < text.len() {
+        format!("{shown}\n(There is more: board_read has all of it.)")
+    } else {
+        shown.to_string()
+    }
+}
+
+/// What an agent is told after its context was summarised: the tasks it still has, and what it was last told. None when
+/// there is nothing to say.
+fn reminder(
+    open: &[board::Task],
+    said: &[Message],
+    called: impl Fn(&str) -> String,
+) -> Option<String> {
+    if open.is_empty() && said.is_empty() {
+        return None;
+    }
+    let mut text = String::from("Your context was just summarised.");
+    if !open.is_empty() {
+        text.push_str(" These tasks on the board are still yours, as they were given:");
+    }
+    for t in open {
+        text.push_str(&format!("\n\nTask {}: {}", t.id, t.title));
+        if !t.detail.trim().is_empty() {
+            text.push_str(&format!("\n\n{}", again(&t.detail, TASK_AGAIN)));
+        }
+    }
+    if !said.is_empty() {
+        text.push_str(if open.is_empty() {
+            " This is what you were last told, and have read:"
+        } else {
+            "\n\nThis is what you were last told, and have read:"
+        });
+    }
+    for m in said {
+        text.push_str(&format!(
+            "\n\n[#{}] from {}:\n{}",
+            m.id,
+            called(&m.from),
+            again(&m.text, MESSAGE_AGAIN)
+        ));
+    }
+    text.push_str("\n\nWhere these differ, the newest counts.");
+    Some(text)
+}
 
 /// An agent while the swarm runs.
 struct Live {
@@ -137,7 +222,22 @@ struct Live {
     /// Its Betty's name for the conversation, to carry on with it.
     session: Option<String>,
     busy: bool,
+    /// Its Betty takes a message while the model works, and gives it to the model between two steps.
+    takes_messages: bool,
     queue: Vec<Message>,
+    /// What it was sent and hasn't read, and how much it was sent in all.
+    sent: Vec<Sent>,
+    count: u64,
+    /// The next turn is starting with what was sent during the last one.
+    gathering: bool,
+    /// The tasks this turn's messages told of in full, and what else they said. Betty repeats all that when the context
+    /// is compacted.
+    in_turn: BTreeSet<u64>,
+    heard: Vec<Message>,
+    /// What was said in the turns that this one carries on. Betty no longer repeats that.
+    earlier: Vec<Message>,
+    /// How many turns in a row ran out of steps.
+    long_turns: u32,
     /// What to tell it first, when its work was cut off.
     resume: Option<String>,
     /// It has been given something to do.
@@ -167,7 +267,15 @@ impl Live {
             ready: false,
             session: None,
             busy: false,
+            takes_messages: false,
             queue: Vec::new(),
+            sent: Vec::new(),
+            count: 0,
+            gathering: false,
+            in_turn: BTreeSet::new(),
+            heard: Vec::new(),
+            earlier: Vec::new(),
+            long_turns: 0,
             resume: None,
             woken: false,
             news: Vec::new(),
@@ -191,6 +299,57 @@ impl Live {
             Some(Trouble::Server) => self.care.at_work,
             Some(Trouble::Request) => self.busy || self.care.holds(),
         }
+    }
+
+    /// Write to its Betty: a request when it is idle, a message for its model when it is at work. Gives the messages back
+    /// when its Betty has just ended.
+    fn send(
+        &mut self,
+        text: String,
+        messages: Vec<Message>,
+        tasks: Vec<u64>,
+        carries_on: bool,
+    ) -> Result<(), (Vec<Message>, bool)> {
+        self.count += 1;
+        let (id, request) = (self.count.to_string(), !self.busy);
+        let line = if request {
+            json!({"type": "request", "text": text})
+        } else {
+            json!({"type": "message", "id": id, "text": text})
+        };
+        if !matches!(self.agent.as_ref().map(|a| a.send(&line)), Some(Ok(()))) {
+            return Err((messages, carries_on));
+        }
+        self.busy = true;
+        self.sent.push(Sent {
+            id,
+            messages,
+            tasks,
+            request,
+            carries_on,
+        });
+        Ok(())
+    }
+
+    /// A turn starts: with something new, or to carry on with what the last one was doing.
+    fn begin(&mut self, carries_on: bool) {
+        self.in_turn.clear();
+        if carries_on {
+            self.earlier.append(&mut self.heard);
+        } else {
+            self.earlier.clear();
+            self.heard.clear();
+            self.woken_by.clear();
+        }
+    }
+
+    /// Its Betty ended. What it was sent and hadn't read waits for the next one.
+    fn take_back(&mut self) {
+        for s in std::mem::take(&mut self.sent).into_iter().rev() {
+            self.care.cut_off |= s.request && s.carries_on;
+            self.queue.splice(0..0, s.messages);
+        }
+        self.gathering = false;
     }
 
     /// Its computer's SSH destination; None for this one.
@@ -662,10 +821,13 @@ impl Swarm {
                     .get("opening_tokens")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
+                let hears;
                 let failed = {
                     let mut g = self.live.lock().unwrap();
                     let Some(l) = g.get_mut(name) else { return };
                     l.ready = true;
+                    l.takes_messages = event.get("takes_messages") == Some(&Value::Bool(true));
+                    hears = l.takes_messages;
                     l.session = Some(s("session")).filter(|s| !s.is_empty());
                     l.care.failed.take()
                 };
@@ -673,6 +835,7 @@ impl Swarm {
                     a.context_max = ctx;
                     a.context_used = a.context_used.max(opening);
                     a.pages = pages;
+                    a.hears_at_work = hears;
                     a.last_heard = board::now();
                 });
                 self.board.activity(
@@ -698,6 +861,14 @@ impl Swarm {
                 {
                     let mut g = self.live.lock().unwrap();
                     if let Some(l) = g.get_mut(name) {
+                        // Betty also starts one by itself, with what came too late for the last.
+                        l.busy = true;
+                        l.gathering = false;
+                        if let Some(at) = l.sent.iter().position(|s| s.request) {
+                            let sent = l.sent.remove(at);
+                            l.begin(sent.carries_on);
+                            self.has_read(name, l, sent);
+                        }
                         l.thinking = 0;
                         l.reply.clear();
                         l.settled = 0;
@@ -713,6 +884,28 @@ impl Swarm {
                     a.last_heard = board::now();
                 });
             }
+            "message_read" => {
+                let id = s("id");
+                let mut g = self.live.lock().unwrap();
+                let Some(l) = g.get_mut(name) else { return };
+                let Some(at) = l.sent.iter().position(|s| !s.request && s.id == id) else {
+                    return;
+                };
+                let sent = l.sent.remove(at);
+                if event.get("while_working") == Some(&Value::Bool(true)) {
+                    // Whoever wrote is owed a word on this too, and what was said before it is no answer to it.
+                    if sent.messages.iter().any(|m| m.kind != "system")
+                        && std::mem::take(&mut l.posted)
+                    {
+                        l.reply.clear();
+                        l.settled = 0;
+                    }
+                } else if !std::mem::replace(&mut l.gathering, true) {
+                    l.begin(sent.carries_on);
+                }
+                self.has_read(name, l, sent);
+            }
+            "compacted" => self.remind(name),
             "thinking" => {
                 let n = {
                     let mut g = self.live.lock().unwrap();
@@ -859,42 +1052,56 @@ impl Swarm {
             .and_then(Value::as_str)
             .unwrap_or("done")
             .to_string();
-        let (reply, owed) = {
+        let (reply, owed, goes_on, idle) = {
             let mut g = self.live.lock().unwrap();
             let Some(l) = g.get_mut(name) else { return };
-            l.busy = false;
+            // What it was sent and hasn't read starts its next turn, unless this one failed.
+            l.busy = reason != "error" && !l.sent.is_empty();
             l.care.waiting = false;
             l.care.cut_off = reason == "error";
             if reason != "error" && reason != "cancelled" {
                 l.care.tries = 0;
             }
-            let reply = std::mem::take(&mut l.reply).trim().to_string();
-            // A worker owes whoever gave it work a report, and every agent owes the person an answer.
-            let owed: Vec<String> = if l.posted || reply.is_empty() {
-                Vec::new()
+            let goes_on = reason == "max_steps" && l.long_turns < MORE_TURNS;
+            if goes_on {
+                l.long_turns += 1;
+                l.resume = Some(OUT_OF_STEPS.into());
             } else {
-                l.woken_by
-                    .iter()
-                    .filter(|w| {
-                        *w == "person" || (l.spec.role == "worker" && **w == self.coordinator)
-                    })
-                    .cloned()
-                    .collect()
-            };
-            (reply, owed)
+                l.long_turns = 0;
+            }
+            let idle = !l.busy && l.resume.is_none() && l.queue.is_empty();
+            let reply = std::mem::take(&mut l.reply).trim().to_string();
+            // A worker owes whoever gave it work a report, and every agent owes the person an answer. What it was
+            // saying when its turn was cut short is neither.
+            let owed: Vec<String> =
+                if l.posted || reply.is_empty() || !["done", "length"].contains(&reason.as_str()) {
+                    Vec::new()
+                } else {
+                    l.woken_by
+                        .iter()
+                        .filter(|w| {
+                            *w == "person" || (l.spec.role == "worker" && **w == self.coordinator)
+                        })
+                        .cloned()
+                        .collect()
+                };
+            (reply, owed, goes_on, idle)
         };
         if !reply.is_empty() {
             self.board.activity(name, "reply", &reply);
         }
+        let called = self.board.called(name);
         for who in owed {
             let text: String = reply.chars().take(8000).collect();
+            let how = if reason == "length" {
+                "whose answer was cut off"
+            } else {
+                "which ended its turn without posting"
+            };
             self.board.post(
                 name,
                 &who,
-                &format!(
-                    "{text}\n\n(posted for {}, which ended its turn without posting)",
-                    self.board.called(name)
-                ),
+                &format!("{text}\n\n(posted for {called}, {how})"),
                 "message",
             );
         }
@@ -916,11 +1123,56 @@ impl Swarm {
             a.question = None;
             a.last_heard = board::now();
         });
+        let steps = event.get("steps").and_then(Value::as_u64).unwrap_or(0);
+        if goes_on {
+            self.tell_of(name, &format!(
+                "{called} has worked for {steps} steps without finishing, the most one turn may have. It goes on by \
+                 itself, and was told to hand over first what is usable."
+            ));
+        } else if reason == "max_steps" {
+            self.tell_of(name, &format!(
+                "{called} ran out of steps {} times in a row without finishing, so it has stopped. Files it hasn't \
+                 put on the board are in its own folder. It goes on when somebody writes to it.{}",
+                MORE_TURNS + 1,
+                self.has_open(name)
+            ));
+        } else if reason == "cancelled" && idle && name != self.coordinator {
+            let open = self.has_open(name);
+            if !open.is_empty() {
+                self.tell_of(name, &format!(
+                    "{called}'s turn was stopped, and it does nothing until somebody writes to it.{open}"
+                ));
+            }
+        }
         self.flush(name);
     }
 
+    /// The board's word about an agent to whoever has to know: the coordinator, or about the coordinator the person.
+    fn tell_of(&self, about: &str, text: &str) {
+        if about == self.coordinator {
+            self.to_person(text);
+        } else {
+            self.board.post("board", &self.coordinator, text, "system");
+        }
+    }
+
+    /// The tasks an agent still has, as a sentence to end a note with. Empty when there are none.
+    fn has_open(&self, name: &str) -> String {
+        let open: Vec<String> = self
+            .board
+            .open_tasks(name)
+            .iter()
+            .map(|t| format!("{} ({})", t.id, t.title))
+            .collect();
+        if open.is_empty() {
+            String::new()
+        } else {
+            format!(" It still has {}.", open.join(", "))
+        }
+    }
+
     /// A message posted on the board reaches the agents it's for: as the answer to a question one of them is waiting
-    /// on, at once as a request when the agent is idle, or after its turn when it's busy.
+    /// on, at once as a request when the agent is idle, or between two steps when it is at work.
     fn deliver(self: &Arc<Self>, m: Message) {
         let names: Vec<String> = self.live.lock().unwrap().keys().cloned().collect();
         let to: Vec<String> = match m.to.as_str() {
@@ -941,6 +1193,7 @@ impl Swarm {
                         .map(|a| a.send(&json!({"type": "answer", "id": q.id, "text": m.text})))
                 });
                 if matches!(sent, Some(Ok(()))) {
+                    self.board.has_read(&name, &[m.id]);
                     self.board.update(&name, |a| {
                         a.question = None;
                         a.detail = "answered; working".into();
@@ -955,13 +1208,17 @@ impl Swarm {
         }
     }
 
-    /// Send an idle agent the messages waiting for it, as one request.
+    /// Send an agent the messages waiting for it: as one request when it is idle, and as a message for its model to read
+    /// between two steps when it is at work. An older Betty can't pass one on, so there they wait for the turn to end.
     fn flush(&self, name: &str) {
         let mut g = self.live.lock().unwrap();
         let Some(l) = g.get_mut(name) else { return };
-        if l.busy || !l.ready || l.agent.is_none() || l.care.holds() {
+        if !l.ready || l.agent.is_none() || l.care.holds() || (l.busy && !l.takes_messages) {
             return;
         }
+        // What it has read on the board already isn't news. Told again after its turn, it would be taken for the latest
+        // word on what to do.
+        l.queue.retain(|m| !self.is_known(name, m));
         // Word of the others' health is no reason to wake one that hasn't been given anything to do yet.
         let worth_it = l.queue.iter().any(|m| l.woken || m.kind != "system");
         if l.resume.is_none() && !worth_it {
@@ -969,28 +1226,18 @@ impl Swarm {
         }
         l.woken = true;
         let resume = l.resume.take();
-        let msgs = std::mem::take(&mut l.queue);
-        // A task given to it is under way from here.
-        for id in msgs.iter().filter_map(|m| m.task) {
-            if self
-                .board
-                .task(id)
-                .is_some_and(|t| t.owner == name && t.status == "todo")
-            {
-                self.board.move_task(id, "doing", None);
-            }
-        }
+        let messages = std::mem::take(&mut l.queue);
         let mut text = resume
             .as_ref()
             .map_or(String::new(), |r| format!("{r}\n\n"));
-        if !msgs.is_empty() {
+        if !messages.is_empty() {
             text.push_str("New on the board for you:\n\n");
         }
         for line in std::mem::take(&mut l.news) {
             text.push_str(&format!("({line})\n\n"));
         }
         let person = self.board.called("person");
-        for m in &msgs {
+        for m in &messages {
             let who = if m.kind == "system" {
                 "the board (a note on the team's health)".to_string()
             } else if m.from == "person" && person != "person" {
@@ -998,10 +1245,21 @@ impl Swarm {
             } else {
                 self.board.called(&m.from)
             };
+            let waited = board::now() - m.ts;
             text.push_str(&format!(
-                "[#{}] from {who}{}:\n{}\n\n",
+                "[#{}] from {who}{}{}{}:\n{}\n\n",
                 m.id,
                 if m.to == "all" { " (to everyone)" } else { "" },
+                if waited > OLD {
+                    format!(", {:.0} minutes ago", waited / 60.0)
+                } else {
+                    String::new()
+                },
+                if self.board.was_read(name, m.id) {
+                    ", which you have read before"
+                } else {
+                    ""
+                },
                 m.text
             ));
         }
@@ -1009,22 +1267,75 @@ impl Swarm {
             "(You are {}. Answer on the board: board_task for a task, board_post for anything else.)",
             self.board.called(name)
         ));
-        if resume.is_none() {
-            l.woken_by.clear();
-        }
-        l.woken_by
-            .extend(msgs.iter().map(|m| m.from.clone()).filter(|f| f != "board"));
-        l.busy = true;
-        let sent = l
-            .agent
-            .as_ref()
-            .map(|a| a.send(&json!({"type": "request", "text": text})));
-        if !matches!(sent, Some(Ok(()))) {
+        let tasks = messages.iter().filter_map(|m| m.task).collect();
+        if let Err((messages, carries_on)) = l.send(text, messages, tasks, resume.is_some()) {
             // Its Betty has just ended. They wait for the next one.
-            l.busy = false;
-            l.resume = resume;
-            l.queue = msgs;
+            l.queue = messages;
+            l.resume = resume.filter(|_| carries_on);
         }
+    }
+
+    /// Whether an agent needn't be sent a message, because it has read it on the board. A piece of work it still has, a
+    /// question somebody waits on and the person's own words are worth saying twice.
+    fn is_known(&self, name: &str, m: &Message) -> bool {
+        let still_open = match m.kind.as_str() {
+            "task" => m
+                .task
+                .and_then(|id| self.board.task(id))
+                .is_some_and(|t| t.owner == name && t.status != "done"),
+            "question" => self
+                .board
+                .agent(&m.from)
+                .is_some_and(|a| a.question.is_some()),
+            _ => m.from == "person",
+        };
+        !still_open && self.board.was_read(name, m.id)
+    }
+
+    /// An agent's model has been given what it was sent.
+    fn has_read(&self, name: &str, l: &mut Live, sent: Sent) {
+        let ids: Vec<u64> = sent.messages.iter().map(|m| m.id).collect();
+        self.board.has_read(name, &ids);
+        for id in &sent.tasks {
+            // A task given to it is under way from here.
+            if self
+                .board
+                .task(*id)
+                .is_some_and(|t| t.owner == name && t.status == "todo")
+            {
+                self.board.move_task(*id, "doing", None);
+            }
+        }
+        l.in_turn.extend(sent.tasks);
+        if sent.messages.iter().any(|m| m.kind != "system") {
+            l.long_turns = 0;
+        }
+        let said = sent.messages.into_iter().filter(|m| m.from != "board");
+        for m in said {
+            l.woken_by.insert(m.from.clone());
+            l.heard.push(m);
+        }
+    }
+
+    /// An agent's context was summarised in the middle of its work. Betty's summary repeats what this turn's messages
+    /// said. Anything from before that is told again here, since a summary tends to lose what was asked first: the tasks
+    /// it still has, and what it was last told when this turn carries on an earlier one.
+    fn remind(&self, name: &str) {
+        let mut g = self.live.lock().unwrap();
+        let Some(l) = g.get_mut(name) else { return };
+        if !l.busy || !l.takes_messages {
+            return;
+        }
+        let mut open = self.board.open_tasks(name);
+        open.retain(|t| !l.in_turn.contains(&t.id));
+        let mut said = std::mem::take(&mut l.earlier);
+        said.retain(|m| m.task.is_none());
+        said.drain(..said.len().saturating_sub(MESSAGES_AGAIN));
+        let Some(text) = reminder(&open, &said, |id| self.board.called(id)) else {
+            return;
+        };
+        let tasks = open.iter().map(|t| t.id).collect();
+        let _ = l.send(text, Vec::new(), tasks, true);
     }
 
     /// The computers this team needs awake: everyone's while anyone is at work, because whoever is next in line has to
@@ -1206,5 +1517,83 @@ mod tests {
             assert_eq!(id_for(name, &taken), id, "{name}");
             taken.insert(id.into());
         }
+    }
+
+    fn message(id: u64, from: &str, text: &str) -> Message {
+        Message {
+            id,
+            ts: 0.0,
+            from: from.into(),
+            to: "w".into(),
+            text: text.into(),
+            kind: "message".into(),
+            task: None,
+            read: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_turn_that_carries_on_keeps_what_was_said_before() {
+        let spec = serde_json::from_value(
+            json!({"name": "w", "role": "worker", "profile": "p", "workdir": "~/w"}),
+        );
+        let mut l = Live::new(spec.unwrap(), "key".into());
+        l.heard.push(message(8, "lead", "hand it over"));
+        l.in_turn.insert(2);
+        l.woken_by.insert("lead".into());
+        // Its turn ran out of steps. Betty's summary will no longer have this turn's messages, so they are kept here.
+        l.begin(true);
+        assert!(l.in_turn.is_empty() && l.heard.is_empty());
+        assert_eq!(l.earlier.len(), 1);
+        assert!(l.woken_by.contains("lead"));
+        l.begin(false);
+        assert!(l.earlier.is_empty() && l.woken_by.is_empty());
+    }
+
+    #[test]
+    fn what_a_died_betty_had_not_read_goes_to_the_next_one_in_order() {
+        let spec = serde_json::from_value(
+            json!({"name": "w", "role": "worker", "profile": "p", "workdir": "~/w"}),
+        );
+        let mut l = Live::new(spec.unwrap(), "key".into());
+        for id in [3, 4] {
+            l.sent.push(Sent {
+                id: id.to_string(),
+                messages: vec![message(id, "lead", "")],
+                tasks: Vec::new(),
+                request: false,
+                carries_on: false,
+            });
+        }
+        l.queue.push(message(5, "lead", ""));
+        l.take_back();
+        assert_eq!(l.queue.iter().map(|m| m.id).collect::<Vec<_>>(), [3, 4, 5]);
+        assert!(l.sent.is_empty());
+    }
+
+    #[test]
+    fn a_reminder_has_the_tasks_and_the_last_words() {
+        assert_eq!(reminder(&[], &[], str::to_string), None);
+        let task: board::Task = board::Task {
+            id: 2,
+            title: "the shell".into(),
+            detail: "x".repeat(TASK_AGAIN + 1),
+            owner: "w".into(),
+            by: "lead".into(),
+            status: "doing".into(),
+            note: String::new(),
+            ts: 0.0,
+            updated: 0.0,
+        };
+        let text = reminder(&[task], &[message(8, "lead", "hand it over")], |_| {
+            "Ada".into()
+        })
+        .unwrap();
+        let at = |what: &str| {
+            text.find(what)
+                .unwrap_or_else(|| panic!("{what} in {text}"))
+        };
+        assert!(at("Task 2: the shell") < at("There is more"));
+        assert!(at("There is more") < at("[#8] from Ada:\nhand it over"));
     }
 }

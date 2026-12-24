@@ -4,7 +4,8 @@
 #
 #   tests/run.sh                     everything, each part in a window of its own, at once
 #   tests/run.sh servers             one part: names (yours and the agents'), servers (starting and stopping), voice, files
-#                                    (a sound handed from one agent to another), recovery (a swarm whose models are off,
+#                                    (a sound handed from one agent to another), messages (what an agent hears while it
+#                                    works, when its turn runs out, and when its context is full), recovery (a swarm whose models are off,
 #                                    then one that crashes, and one that hangs), away (an agent, its computer and its
 #                                    model that go away and come back), tools (MCP servers from a registry, added here
 #                                    and on another computer), or git (a conversation in a worktree of its own, whose work
@@ -14,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files recovery away tools git rewind)
+parts=(names servers voice files messages recovery away tools git rewind)
 
 if [ $# = 0 ]; then
     pids=()

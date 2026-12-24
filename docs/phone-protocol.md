@@ -29,7 +29,7 @@ What Shannon tells by itself has an `event`, a `payload` and a `seq`, a number t
 | `hello` | First, without a `seq`: `protocol`, `shannon` (its version) and `computer` (its name). |
 | `session` | A conversation in a line, whenever it changes (`Summary` in `hub.rs`); `{"id", "gone": true}` when it ended. |
 | `betty-event` | `{"session", "event"}`: one of Betty's events (`docs/protocol.md` in Betty's repository), or `answered` when a question or plan was answered on some screen. |
-| `swarm` | What the board says: `started` with a `snapshot`, `stopped`, `agent`, `message`, `file`, `activity`. |
+| `swarm` | What the board says: `started` with a `snapshot`, `stopped`, `agent`, `message`, `task`, `file`, `activity`. A `message` comes again with the same `id` when an agent has read it (`read` lists who has). |
 | `file` | An agent sent a file (`Sent` in `outbox.rs`). |
 | `resync` | The phone fell behind and events were dropped: read everything again. |
 | `forgotten` | The phone was removed from Shannon's list. The connection closes after it. |

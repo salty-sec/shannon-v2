@@ -63,6 +63,31 @@ Agents run with Betty's `--yes`: they don't stop to ask before changing files, b
 Betty's sandbox, which lets them write only in their work folder and gives them no network. What they do have is a
 `localhost` of their own: a server an agent starts to try its work is there for that agent and nobody else.
 
+## When a message is read
+
+An agent that is free reads a message at once. One that is at work reads it **between two steps**: as soon as the reply it
+is writing, or the tool it is running, is done. Its work isn't interrupted, and it doesn't have to finish first. So you, or
+the coordinator, can say "stop checking and hand over what you have" to an agent that has been at something for an hour,
+and it hears that within a step.
+
+A message on the board says **not read yet** until the agent it is for has been given it. The agents are told as well: the
+answer to `board_post` says when the other one will read what was sent.
+
+- A message is given to an agent once. What it has read with `board_read` isn't sent again after its turn, when it would
+  look like the latest word. Its open tasks, a question somebody waits on, and what you wrote are the exceptions; those
+  come marked as read before.
+- One that had to wait for more than five minutes, because its agent was down, says how old it is.
+- When an agent's context fills up and is summarised, the request it works on and what it was told since stay word for
+  word. Tasks it was given earlier and still has are told again, and so are the last messages from before when it is
+  carrying on after its turn was cut off.
+
+This needs a Betty from 24 December 2026 or later on the agent's computer. With an older one, a message waits until the
+agent's turn ends. **Stop its turn**, in the menu of its card, has it read what waits right away.
+
+A turn has an end: Betty stops one after a hundred steps, counted from the last message. The agent is then told to hand
+over first what can be used, and goes on by itself, twice at most. The coordinator hears of it each time, and about the
+coordinator you do.
+
 ## Checking web pages
 
 An agent can look at the pages it makes: Betty has tools that open a page, take a picture of it, report its errors, and

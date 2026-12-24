@@ -1,6 +1,6 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, recovery, away, tools, git and rewind need no
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, messages, recovery, away, tools, git and rewind need no
 // real model: tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
 import { api, type VoiceConfig } from './api'
@@ -83,6 +83,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.speech && wants('names')) await namesPart()
     if (o.speech && wants('files')) await filesPart()
     if (o.speech && wants('voice')) await voicePart(o.speech)
+    if (o.speech && wants('messages')) await messagesPart()
     if (o.late && wants('recovery')) await recoveryPart(o.late)
     if (o.late && wants('away')) await awayPart()
     if (o.late && wants('tools')) await toolsPart()
@@ -577,6 +578,54 @@ export async function selftest(o: SelftestOptions, parts: string) {
     byText('.bar .btn', 'Stop the swarm')!.click()
     ;(await until('the question', () => $<HTMLElement>('.modal .btn.danger'), 0.2)).click()
     await until('the swarm to stop', () => $('.swarm-setup'), 0.5)
+  }
+
+  /** What an agent hears while it works, what becomes of a turn that doesn't end, and of tasks when its context is full. */
+  async function messagesPart() {
+    byText('.side-item', 'Swarm')!.click()
+    fill(await until('the box for the task', () => $<HTMLTextAreaElement>('.swarm-setup textarea'), 0.5), 'Hello, team.')
+    await sleep(500)
+    enter($('.swarm-setup textarea')!)
+    await until('the team to be free', () => $$('.agent').length === 2 && /I read/.test(board()) && state('lead') === 'free' && state('helper') === 'free', 1)
+    const task = (what: string) => $$('.board-task').find((t) => t.textContent?.includes(what))?.textContent ?? ''
+    /** The helper's conversation, as its panel shows it. */
+    const talk = async (look: () => boolean) => {
+      $$('.agent')[1].click()
+      await until('its conversation', () => $('.agent-panel .transcript') && look(), 0.3)
+      const seen = { requests: words('.agent-panel .said:not(.told)'), told: words('.agent-panel .told'), turns: words('.agent-panel .turn') }
+      await picture('its-conversation')
+      $<HTMLElement>('.agent-panel [aria-label=Close]')!.click()
+      return seen
+    }
+
+    // It would go on for ever. A message stops it, and it is still the same turn.
+    let waited = ''
+    await work('keep at it until told', 0.5, async () => {
+      await until('it to be at work', () => state('helper') === 'working' && /bash/.test(card('helper').textContent ?? ''), 0.3)
+      await api.swarmPost('helper', 'Stop there and hand it over.')
+      waited = (await until('the board to say it isn’t read yet', () => $('.bm .unread'), 0.1)).textContent ?? ''
+      await sleep(2000)
+      await picture('not-read-yet')
+      await until('it to be read', () => !$('.bm .unread'), 0.2)
+    })
+    await check('the board says that a message waits, until it is read', waited === 'not read yet', waited)
+    let seen = await talk(() => $$('.agent-panel .told').length === 1)
+    await check('an agent at work hears a message between two steps, in the same turn', seen.requests.length === 1 && seen.turns.length === 1 && /Stop there and hand it over/.test(seen.told[0]) && /Handed over/.test(task('until told')), JSON.stringify(seen).slice(0, 300))
+
+    // A turn that runs out of steps.
+    await work('work without end', 1)
+    await check('one that runs out of steps goes on by itself, is told to hand over, and the coordinator hears of it', /helper has worked for 100 steps without finishing/.test(board()) && /Handed over/.test(task('without end')), words('.bm.system').join(' | '))
+
+    // A task it was given in an earlier turn, and then its context is full.
+    await send('for helper: keep this for later')
+    await until('it to leave that', () => /Later, then/.test(board()), 0.3)
+    await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
+    await api.swarmPost('helper', 'Now fill up.')
+    await until('the old task to be done', () => /still yours/.test(task('for later')), 0.6)
+    await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
+    seen = await talk(() => $$('.agent-panel .told').length === 2)
+    await check('after its context was summarised it is told again what it still has', /Your context was just summarised[^]*Task 3: keep this for later/.test(seen.told[1]), seen.told[1])
+    await stopSwarm()
   }
 
   /** A swarm whose models are off, one that nobody has said how to start, one that crashes and one that hangs. */

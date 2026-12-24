@@ -12,7 +12,9 @@ sending it to the person's phone if it is "send FILE". Told to
 "crash once" it does, partway through its reply; to "break off once", it reports an error there and is well again; to "hang once", it says nothing any more; to "lose Betty once", it ends
 the Betty that asked (one on the other computer); to "unplug once" or "lock once", it takes the other computer off the
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
-it does the task. POSTed a recording, it says how long it is and whether there was sound in it.
+it does the task. Some work has no end of its own: "keep at it until told" goes on step by step until it is told to hand
+it over, "work without end" until Betty ends the turn. "Keep this for later" it leaves as it is, and "fill up" fills its
+context, after which it needs to be told what it still has. POSTed a recording, it says how long it is and whether there was sound in it.
 
 Asked for one of the pieces of work in WORK, it does them step by step with the tools named there, in a repository that
 tests/run.sh makes for the git part.
@@ -73,6 +75,17 @@ def think(body):
     tool = lambda name: next((t for t in tools if t.endswith(name)), None)
     task = lambda asked: re.search(r"\nTask (\d+):", asked)
     done = lambda asked, note: ("", tool("board_task"), {"id": int(task(asked)[1]), "status": "done", "note": note})
+    user = next(t for m in reversed(messages) if m["role"] == "user" and not (t := text(m)).startswith("Your turn was ended"))
+    said = "\n".join(text(m) for m in messages if m["role"] != "system")
+    if "a worker on a small team" in system and (work := re.search(r"until told|without end|fill up", user)):
+        enough = {"until told": "hand it over", "without end": "as many steps as one turn may", "fill up": "These tasks on the board are still yours"}[work[0]]
+        steps = sum(m["role"] == "tool" for m in messages)
+        if last["role"] == "tool" and text(last).startswith("Task "):
+            return "That is done.", None, None
+        if enough not in said:
+            return "", tool("bash"), {"command": f"sleep {0 if work[0] == 'without end' else 4 if work[0] == 'until told' else 1}; echo step {steps + 1}"}
+        given = next(text(m) for m in reversed(messages) if task("\n" + text(m)))
+        return done("\n" + given, f"Handed over, {enough!r} being said.")
     if last["role"] == "tool":
         if text(last).startswith("Task "):
             return "That is done.", None, None
@@ -85,6 +98,8 @@ def think(body):
         if given:
             return done(given[-1], "Made it, after all.")
     if "New on the board for you" in asked and tool("board_post"):
+        if task(asked) and "for later" in asked:
+            return "Later, then.", None, None
         if task(asked):
             file = re.search(r"\bhand over (\S+)", asked)
             if file:
@@ -185,9 +200,12 @@ class Handler(BaseHTTPRequestHandler):
         if wrong:
             time.sleep(600)
         text, tool, args = think(body)
+        user = json.dumps([m["content"] for m in body["messages"] if m["role"] == "user"][-1])
+        full = tool and "fill up" in user and "New on the board" in user[:40]
         body = json.dumps(body)
         delta = {"content": text} if not tool else {"tool_calls": [{"index": 0, "id": f"call_{time.time_ns()}", "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}]}
-        usage = {"prompt_tokens": len(body) // 4, "completion_tokens": 12, "total_tokens": len(body) // 4 + 12}
+        read = 60_000 if full else len(body) // 4
+        usage = {"prompt_tokens": read, "completion_tokens": 12, "total_tokens": read + 12}
         events = [
             {"choices": [{"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls" if tool else "stop"}], "usage": usage},
