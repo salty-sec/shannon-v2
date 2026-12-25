@@ -5,7 +5,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Activity, type BoardAgent, type BoardFile, type BoardMessage, type BoardTask, type SwarmConfig } from '../api'
 import { useFollow } from '../follow'
-import { MEDIA, PREVIEWABLE, SOUND, ago, clock, fileSize, plural } from '../format'
+import { MEDIA, PREVIEWABLE, SOUND, ago, fileSize, plural } from '../format'
 import { highlight } from '../markdown'
 import { useMachine } from '../machines'
 import { setup } from '../servers'
@@ -20,8 +20,9 @@ import { IconChat, IconFile, IconList, IconPen, IconStop, IconX } from './icons'
 import { Confirm, PickButton, PopupMenu } from './Menu'
 import { ContextTab, Preview, Splitter } from './Panel'
 import { Going, NotRunning } from './Servers'
+import { Tasks } from './SharedTasks'
 import { SwarmSetup } from './SwarmSetup'
-import { Mark, Progress, TaskList } from './Tasks'
+import { Mark, TaskList } from './Tasks'
 import { Markdown, Transcript } from './Transcript'
 
 export type { SwarmView } from '../team'
@@ -53,6 +54,8 @@ const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who,
     return () => clearInterval(t)
   }, [])
   const working = a.status === 'working'
+  // What it wrote at lately, which the coordinator goes by; before its first step, what it was the last time.
+  const writes = a.pace?.writes ?? c?.writeTps
   const last = [...feed].reverse().find((f) => f.what !== 'step')
   const coming = a.status === 'recovering' || a.status === 'starting'
   const now = unwell(a) || coming ? sentence(a.detail || 'starting its Betty') : a.question ? `Asks ${who(a.question.to)}: ${a.question.text}` : working ? (c?.busy ? doing(c) : a.detail || 'Working…') : task ? 'Waiting to hear from the others' : 'Free for the next task'
@@ -70,7 +73,7 @@ const AgentCard = memo(function AgentCard({ a, at, c, feed, task, selected, who,
           <span className="model">{a.model}</span>
           <span>{ofMax(a.context_used, a.context_max)} context</span>
           {a.pages === false && <span className="lacks" title={NO_BROWSER}>can’t open web pages</span>}
-          <span>{c?.readTps ? `${Math.round(c.readTps).toLocaleString()} read · ` : ''}{c?.writeTps ? `${Math.round(c.writeTps)} write tok/s` : a.last_heard ? `heard ${ago(a.last_heard * 1000)}` : ''}</span>
+          <span>{c?.readTps ? `${Math.round(c.readTps).toLocaleString()} read · ` : ''}{writes ? `${Math.round(writes)} write tok/s` : a.last_heard ? `heard ${ago(a.last_heard * 1000)}` : ''}</span>
         </span>
       </span>
       <span className="agent-now">{task && !unwell(a) && !coming ? <span className="agent-task"><Mark status={task.status} /> <span>{task.title}</span></span> : null}<span className="line">{now}</span>{working && last && !a.question ? <span className="line faint">{last.what === 'reply' ? `“${last.text.replace(/\s+/g, ' ')}”` : last.text}</span> : null}</span>
@@ -134,46 +137,6 @@ export const Message = memo(function Message({ m, names, who, answer }: { m: Boa
     </div>
   )
 })
-
-const COLUMNS: [string, BoardTask['status'][]][] = [['Under way', ['doing', 'blocked']], ['To do', ['todo']], ['Done', ['done']]]
-
-export function Tasks({ tasks, names, who }: { tasks: BoardTask[]; names: string[]; who: Naming }) {
-  // The clocks on what's under way.
-  const [, tick] = useState(0)
-  const going = tasks.some((t) => t.status === 'doing')
-  useEffect(() => {
-    if (!going) return
-    const t = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(t)
-  }, [going])
-  const done = tasks.filter((t) => t.status === 'done').length
-  return (
-    <section className="board-pane tasks-pane" aria-label="The team's tasks">
-      <header><IconList size={14} /> <b>Tasks</b>{tasks.length > 0 && <><Progress done={done} all={tasks.length} /><em>{done}/{tasks.length}</em></>}</header>
-      <div className="pane-scroll">
-        {!tasks.length && <p className="none"><b>No tasks yet</b>When the coordinator splits up the work, each piece shows here with who has it.</p>}
-        {COLUMNS.map(([name, kinds]) => {
-          const list = tasks.filter((t) => kinds.includes(t.status)).sort((a, b) => (name === 'Done' ? b.updated - a.updated : a.id - b.id))
-          return list.length > 0 && (
-            <div key={name}>
-              <div className="label">{name}</div>
-              {list.map((t) => (
-                <details key={t.id} className={`board-task ${t.status} ${whoClass(names, t.owner)}`}>
-                  <summary><Mark status={t.status} /> <span>{t.title}<small><b>{who(t.owner)}</b>{t.status === 'doing' ? ` for ${clock(Date.now() - t.updated * 1000)}` : t.status === 'blocked' ? ', blocked' : t.status === 'done' ? `, in ${clock((t.updated - t.ts) * 1000)}` : ', waiting'}</small></span></summary>
-                  <div className="task-more">
-                    {t.note && <p><b>{t.status === 'blocked' ? 'What’s in the way: ' : 'Its note: '}</b>{t.note}</p>}
-                    {t.detail && <Markdown text={t.detail} />}
-                    <small>#{t.id}, given by {who(t.by)} {ago(t.ts * 1000)}</small>
-                  </div>
-                </details>
-              ))}
-            </div>
-          )
-        })}
-      </div>
-    </section>
-  )
-}
 
 /** The most of a file's text that is shown (FILE_SHOWN in hub.rs). */
 const SHOWN = 1_000_000
@@ -340,7 +303,8 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
         {motion && <Wire names={names} messages={view.messages} />}
         <div className="boards">
           <div className="boards-side">
-            <Tasks tasks={tasks} names={names} who={who} />
+            <Tasks tasks={tasks} names={names} who={who}
+              change={{ team: agents, add: (to, title, detail) => saying(api.swarmTaskAdd(to, title, detail)).then((r) => r !== undefined), set: (id, status) => void saying(api.swarmTaskSet(id, status)) }} />
             <section className="board-pane files-pane" aria-label="Files">
               <header><IconFile size={14} /> <b>Files</b>{files.length > 0 && <em>{files.length}</em>}</header>
               <div className="pane-scroll">

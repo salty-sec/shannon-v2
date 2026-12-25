@@ -10,12 +10,13 @@
 #                                    model that go away and come back), tools (MCP servers from a registry, added here
 #                                    and on another computer), or git (a conversation in a worktree of its own, whose work
 #                                    is brought in, with a conflict on the way, and one that works in the folder), or rewind
-#                                    (going back to before a request, in a conversation that was closed and opened again)
+#                                    (going back to before a request, in a conversation that was closed and opened again),
+#                                    or tasks (open tasks that whoever is free takes from the team's shared list)
 #   PICTURES=folder tests/run.sh     with pictures of the screens (PALETTE=dusk, or another, for how it looks in that one)
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files messages recovery away tools git rewind)
+parts=(names servers voice files messages recovery away tools git rewind tasks)
 
 if [ $# = 0 ]; then
     pids=()
@@ -59,6 +60,14 @@ cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
   {"name": "lead", "role": "coordinator", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/lead", "model": ""},
   {"name": "helper", "role": "worker", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/helper", "model": ""}]}
 JSON
+if [ "$1" = tasks ]; then
+    cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
+{"stall_minutes": 5, "agents": [
+  {"name": "lead", "role": "coordinator", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/lead", "model": ""},
+  {"name": "helper", "role": "worker", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/helper", "model": ""},
+  {"name": "other", "role": "worker", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/other", "model": ""}]}
+JSON
+fi
 if [ "$1" = recovery ] || [ "$1" = away ] || [ "$1" = tools ]; then
     # Another computer (tests/bin/ssh), with a model of its own, and one here that nobody has said how to start.
     mkdir -p "$work/there/.local/bin"

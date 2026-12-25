@@ -5,7 +5,8 @@ import type { BoardAgent, BoardTask } from '../api'
 import { Buddy } from '../components/Crew'
 import { Ring, percent } from '../components/Gauge'
 import { IconStop, IconSwarm } from '../components/icons'
-import { Message, STATUS, Tasks, Wire } from '../components/Swarm'
+import { Tasks } from '../components/SharedTasks'
+import { Message, STATUS, Wire } from '../components/Swarm'
 import { Transcript } from '../components/Transcript'
 import { useFollow } from '../follow'
 import { plural } from '../format'
@@ -100,7 +101,8 @@ export function SwarmScreen({ known, offline, attempt }: { known: Known; offline
   // Whoever waits for an answer is who the person is most likely writing to.
   const target = to || asks[0]?.name || lead
   const working = agents.filter((a) => a.status === 'working').length
-  const done = tasks.filter((t) => t.status === 'done').length
+  const wanted = tasks.filter((t) => t.status !== 'dropped')
+  const done = wanted.filter((t) => t.status === 'done').length
   return (
     <>
       <Bar title="Swarm" sub={`${working ? `${working} of ${agents.length} working` : `${plural(agents.length, 'agent')}, all free`} · ${plural(swarm.messages.length, 'message')}`}>
@@ -123,7 +125,7 @@ export function SwarmScreen({ known, offline, attempt }: { known: Known; offline
           {!still && <Wire names={names} messages={swarm.messages} />}
         </div>
       </div>
-      <Segmented label="Board or tasks" value={view} onChange={setView} options={[['board', 'Board'], ['tasks', tasks.length ? `Tasks ${done}/${tasks.length}` : 'Tasks']]} />
+      <Segmented label="Board or tasks" value={view} onChange={setView} options={[['board', 'Board'], ['tasks', wanted.length ? `Tasks ${done}/${wanted.length}` : 'Tasks']]} />
       <div className="scroll-wrap" style={{ '--foot': `${foot}px` } as React.CSSProperties}>
         {view === 'tasks' ? (
           <Tasks tasks={tasks} names={names} who={who} />

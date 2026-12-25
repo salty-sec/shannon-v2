@@ -1,8 +1,8 @@
 //! Run a swarm without the window, for testing: `cargo run --example swarm -- CONFIG.json "the task"`.
 //!
 //! CONFIG.json is a swarm as Shannon keeps it (~/.config/shannon/swarm.json). The task goes to the coordinator; the
-//! board's messages, the agents' status changes and their steps are printed as they happen, and the run ends when
-//! the coordinator reports to the person (or after `SWARM_MINUTES`, 30 by default).
+//! board's messages, its tasks, the agents' status changes and their steps are printed as they happen, and the run ends
+//! when every task is done and the coordinator has reported to the person (or after `SWARM_MINUTES`, 30 by default).
 use serde_json::Value;
 use shannon_lib::{
     board::Emit,
@@ -71,6 +71,21 @@ fn main() {
                 }
                 g.insert(name, status);
             }
+            Some("task") => {
+                let t = &e["task"];
+                // What was said before this isn't the report on it.
+                *d.lock().unwrap() = false;
+                println!(
+                    "{at} TASK {} [{}] {} ({})",
+                    t["id"],
+                    t["status"].as_str().unwrap_or(""),
+                    t["title"].as_str().unwrap_or(""),
+                    match t["owner"].as_str().unwrap_or("") {
+                        "" => "open",
+                        owner => owner,
+                    }
+                );
+            }
             Some("file") => println!(
                 "{at} FILE {} by {} ({} chars)",
                 e["file"]["name"].as_str().unwrap_or(""),
@@ -117,13 +132,14 @@ fn main() {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
         swarm.post(&coordinator, task).expect("give it the task");
-        while !*done.lock().unwrap() && t0.elapsed().as_secs_f64() < minutes * 60.0 {
+        let is_done = || *done.lock().unwrap() && swarm.board.unfinished().is_empty();
+        while !is_done() && t0.elapsed().as_secs_f64() < minutes * 60.0 {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
         println!(
             "{:>6.1}s done: {}",
             t0.elapsed().as_secs_f64(),
-            if *done.lock().unwrap() {
+            if is_done() {
                 "the coordinator reported"
             } else {
                 "time ran out"

@@ -63,6 +63,33 @@ Agents run with Betty's `--yes`: they don't stop to ask before changing files, b
 Betty's sandbox, which lets them write only in their work folder and gives them no network. What they do have is a
 `localhost` of their own: a server an agent starts to try its work is there for that agent and nobody else.
 
+## The shared task list
+
+Agents are not equally fast: one model writes ten times as quickly as another, or gets the shorter piece. So that nobody
+sits waiting, the team shares one list of tasks. The coordinator gives every worker a first task and puts the rest on
+the list as **open**. Whoever is free takes one of those.
+
+- **Taking a task.** An open task belongs to nobody. An agent takes it with `board_take`, and from then on it stays on
+  the list with that agent's name. Two agents can't take the same one, and a worker has one task at a time.
+- **Being pointed to work.** An agent that marks a task done is told in the same answer which tasks are open, and can go
+  straight on. One that is free when new work comes up is woken with a list of it. It is asked about each task once and
+  may leave it, if it can't do that kind of work. The coordinator isn't asked, but may take a task too.
+- **What comes first.** A task can wait for others (`after`). It can't start before those are done, and then it goes to
+  whoever has it, with what the tasks before it left, or is offered to whoever is free.
+- **Files.** A task can say which board files it makes or changes (`files`). While somebody is at work on a file, no
+  open task that changes the same file can be taken, because whichever was put on the board last would overwrite the
+  other. A task given to somebody by name isn't held back, but whoever gives it out is told of the clash.
+- **When the list runs dry.** The coordinator hears it when an agent is free and no open task can start, and when the
+  last task is done. If work stops while tasks are left, because nobody took them or something is in the way, the board
+  tells the coordinator after twenty seconds what is left.
+
+Shannon measures how fast each agent writes and how long a step of its work takes. The coordinator sees both and gives
+out work by them. The numbers are kept for the next team in `~/.local/state/shannon-v2/swarm/speeds.json`.
+
+You can change the list as well. The **+** above it adds a task, for one agent or for whoever is free. Click a task to
+read all of it. There you can **put it back on the list**, so that somebody else can take it, or say that it is **not
+needed**. Whoever was working on it is told to stop.
+
 ## When a message is read
 
 An agent that is free reads a message at once. One that is at work reads it **between two steps**: as soon as the reply it
@@ -109,11 +136,12 @@ Each agent has these tools for the board, on top of all of Betty's own:
 | Tool | What it does |
 | --- | --- |
 | `board_post` | Send a message to one agent, to everyone, or to the person watching. |
-| `board_assign` | Give an agent (or itself) one piece of work. It goes on the shared task list and wakes that agent. |
-| `board_task` | Move a task on: doing, done or blocked, with a short note. Whoever gave it out is told when it is done or blocked. |
-| `board_tasks` | The shared task list. |
+| `board_assign` | Put one piece of work on the shared task list: for an agent, which is woken with it, or open for whoever is free. It can wait for other tasks (`after`) and name the files it changes (`files`). |
+| `board_take` | Take an open task from the list. |
+| `board_task` | Move a task on: doing, done or blocked, with a short note, back on the list (`open`), or not needed (`dropped`). Whoever gave it out, and the coordinator, are told when it is done or blocked. |
+| `board_tasks` | The shared task list, or all about one task. |
 | `board_read` | Read the messages sent to it, to everyone, and by it. |
-| `board_agents` | Who is on the board: role, computer, model, status, how full each one's context is, and when it was last heard from. |
+| `board_agents` | Who is on the board: role, computer, model, status, how fast each one writes, how full its context is, and when it was last heard from. |
 | `board_watch` | What one agent has been doing lately: its tool calls, replies and errors. |
 | `board_put_file`, `board_get_file`, `board_files` | Hand files to each other; agents can't see each other's folders. Any kind of file goes, up to 32 MB: code, pictures, sound, archives. It moves from folder to board to folder as it is, byte for byte (`path`, `save_as`), so no model has to write it out again or make room for it in its context. |
 
@@ -156,8 +184,9 @@ about it, and for how long.
 | **It stalled**: nothing came from it for a while in the middle of a turn. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
 
 A hiccup that mends itself doesn't disturb the team. When somebody has to go without the agent, the board tells the
-coordinator, with the tasks that agent had, so it can do them itself or give them to someone else. It hears again when the
-agent is back and which task it carries on with, so that nothing is done twice. If the coordinator itself goes down, the word comes to you.
+coordinator, with the tasks that agent had, so it can do them itself or put them back on the list for somebody else. It
+hears again when the agent is back and which task it carries on with, so that nothing is done twice. If the coordinator
+itself goes down, the word comes to you.
 
 **What you can do.** The card of an agent that is down, in trouble or stalled has a button, and a click on the card shows
 the whole reason:
@@ -190,7 +219,8 @@ taken as the answer.
 - **Agents.** Each has a card with its status, its computer and model, a ring showing how full its context is, its
   reading and writing speeds, the task it is on and what it is doing right now. Click a card to open that agent's whole
   conversation beside the board, with its own task list and what fills its context.
-- **Tasks.** The team's shared list: what is under way, waiting, blocked and done, who has each task and for how long.
+- **Tasks.** The team's shared list: what is under way, open, waiting, blocked and done, who has each task and for how
+  long, and what an open one waits for. You can add tasks and take them away.
 - **Message board.** Every message, with tasks given out, questions and the board's health notes marked. You can write
   to any agent, or to everyone.
 - **Files.** What the agents have handed each other; click one to read, look at or play it, or to save a copy.

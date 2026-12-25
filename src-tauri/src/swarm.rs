@@ -4,10 +4,12 @@
 //! app can show any agent's whole conversation, and the board knows how full each agent's context is and when it
 //! last showed a sign of life. A message on the board becomes an agent's next request, or reaches it between two steps
 //! when it is at work; a question an agent asks goes to whoever it reports to, and their reply comes back as the
-//! answer. When an agent goes down, or its model server does, it is brought back where that can be done (recovery.rs);
-//! when it can't, or it stalls (nothing from it for a while mid-turn), the board tells the coordinator, so nobody waits
-//! on it.
+//! answer. An agent with nothing to do is pointed to the open tasks on the shared list (board/list.rs), so a quick one
+//! doesn't sit waiting for a slow one. When an agent goes down, or its model server does, it is brought back where that
+//! can be done (recovery.rs); when it can't, or it stalls (nothing from it for a while mid-turn), the board tells the
+//! coordinator, so nobody waits on it.
 
+mod pace;
 mod recovery;
 
 use crate::{
@@ -71,23 +73,28 @@ and you reach one another only through the message board: the board_* tools. {pe
 board and gives you tasks there.
 
 - When a task arrives, look at who is on the board (board_agents) and split the task into pieces that can be done
-  separately. Give each worker one clear, self-contained piece with board_assign: what to make, the exact file names,
-  the names and signatures of anything other pieces will call, and how to check it. Do a piece yourself too, and
-  assign it to yourself, so the shared task list shows the whole job.
+  separately: small ones, and more of them than there are agents, so that whoever is done early has something to go on
+  with. Say for each what to make, the exact file names, the names and signatures of anything other pieces will call,
+  and how to check it.
+- Put every piece on the shared list with board_assign. First give each worker one to begin with (`to`), then add the
+  rest without `to`: those are open, and whoever is free takes one. Give each piece files of its own where you can, say
+  which board files it makes or changes (`files`), and which pieces it needs done first (`after`). Assign yourself the
+  piece that puts it all together, `after` the others, so the list shows the whole job.
 - The others can't see your folder, and you can't see theirs. Work moves between computers only as board files:
   board_put_file with a `path` sends a file from your folder, and board_get_file with `save_as` saves one into it.
   Any kind of file goes as it is: code, pictures, sound.
   Neither goes through your context, so never copy a file by reading it and writing it out again.
-- After handing out work, end your turn. You are woken with the workers' messages, and with the board's own notes
-  when an agent goes down, stalls or can't reach its model server. Don't wait with sleep or by reading the board
-  over and over.
+- After handing out work, end your turn, or take an open piece yourself with board_take. You are woken with the
+  workers' messages, and with the board's own notes when an agent goes down, stalls or can't reach its model server.
+  Don't wait with sleep or by reading the board over and over.
 - What you post to an agent at work reaches it as soon as its current step is done, and it doesn't have to finish
   first: to change a piece, or to have it handed over as it is, say so. What comes for you while you work is shown to
   you between two steps in the same way. The newest word counts.
-- Agents differ in speed. One that board_agents shows as working and heard from recently is busy, not stuck; give
-  the slower ones the pieces that reward careful thought. One that is starting or recovering gets its messages when it
-  is ready, so its piece can wait for it. One that is down, stalled or in error won't answer: do its piece yourself or
-  give it to another worker, and say so on the board. The board tells you when it is back.
+- Agents differ in speed: board_agents shows how fast each one writes. Big pieces with a lot to write go to the quick
+  ones, short ones that reward careful thought to the slower ones. One that is working and was heard from recently is
+  busy, not stuck. One that is starting or recovering gets its messages when it is ready, so its piece can wait for it.
+  One that is down, stalled or in error won't answer: put its piece back on the list for the others (board_task, open),
+  or do it yourself. The board tells you when it is back.
 - Put the pieces together here. As soon as that gives something {to_person} can use, put it on the board and say so in
   a line to \"{to_person}\". Do this before checking it: a first version they have is worth more than a perfect one that
   never arrives. When you improve it, put it there again under the same name.
@@ -106,9 +113,10 @@ const WORKER: &str = "# Your part in a team
 
 You are `{name}`, a worker on a small team of agents. Each agent runs on its own computer with its own model, and you
 reach one another only through the message board: the board_* tools. The coordinator, `{coordinator}`, gives you
-tasks there.
+tasks there, and there are open ones on the shared list (board_tasks) for whoever is free.
 
-- Do the task you're given here, in this folder.
+- Do the task you're given or have taken here, in this folder. Leave what others have to them: when something in their
+  files is in your way, tell them (board_post).
 - As soon as it is usable, hand it over as board files, named as the task asks (board_put_file with the file's `path`:
   don't write it out again). Then check it: run it, run its tests, look at a web page with look_at_page. When that
   changes something, put the file there again under the same name.
@@ -121,7 +129,8 @@ tasks there.
   done, mark it blocked with board_task and say why.
 - What comes for you while you work is shown to you between two steps. The newest word counts: when it changes what is
   asked, or asks you to hand over now, do that first.
-- After reporting, end your turn. You are woken when the next message arrives for you.
+- When a task is done, the answer says which tasks are open. Take one that suits you with board_take and go on with it,
+  one at a time. When there are none, end your turn: you are woken when there is something for you.
 - Post only when you have a result, a question or a problem: no thanks or acknowledgements, since every message wakes
   whoever it goes to.";
 
@@ -141,6 +150,9 @@ const MORE_TURNS: u32 = 2;
 
 /// How long a message waited before its reader is told so, in seconds. By then the work may have moved on.
 const OLD: f64 = 300.0;
+
+/// How long nobody has to have been at work before the coordinator is told what is left.
+const QUIET: Duration = Duration::from_secs(20);
 
 /// The most of a task's detail, and of a message, that an agent is reminded of, and how many messages.
 const TASK_AGAIN: usize = 6_000;
@@ -222,6 +234,12 @@ struct Live {
     /// Its Betty's name for the conversation, to carry on with it.
     session: Option<String>,
     busy: bool,
+    /// It was pointed to the open tasks, and is deciding whether to take one.
+    choosing: bool,
+    /// The person stopped its last turn, so it is let be until somebody writes to it.
+    stopped: bool,
+    /// How fast it is.
+    meter: pace::Meter,
     /// Its Betty takes a message while the model works, and gives it to the model between two steps.
     takes_messages: bool,
     queue: Vec<Message>,
@@ -267,6 +285,9 @@ impl Live {
             ready: false,
             session: None,
             busy: false,
+            choosing: false,
+            stopped: false,
+            meter: Default::default(),
             takes_messages: false,
             queue: Vec::new(),
             sent: Vec::new(),
@@ -299,6 +320,17 @@ impl Live {
             Some(Trouble::Server) => self.care.at_work,
             Some(Trouble::Request) => self.busy || self.care.holds(),
         }
+    }
+
+    /// Whether it has nothing to do and nothing to read, and could start on something.
+    fn is_free(&self) -> bool {
+        self.ready
+            && self.agent.is_some()
+            && !self.busy
+            && !self.stopped
+            && self.care.trouble.is_none()
+            && self.queue.is_empty()
+            && self.resume.is_none()
     }
 
     /// Write to its Betty: a request when it is idle, a message for its model when it is at work. Gives the messages back
@@ -345,6 +377,7 @@ impl Live {
 
     /// Its Betty ended. What it was sent and hadn't read waits for the next one.
     fn take_back(&mut self) {
+        self.choosing = false;
         for s in std::mem::take(&mut self.sent).into_iter().rev() {
             self.care.cut_off |= s.request && s.carries_on;
             self.queue.splice(0..0, s.messages);
@@ -371,6 +404,8 @@ pub struct Swarm {
     emit: Emit,
     /// Where agents' files for the person go, when they can send any.
     outbox: Option<Arc<Outbox>>,
+    /// What was unfinished when the coordinator was last told that nobody is at work.
+    quiet: Mutex<String>,
     /// Set when the person stops the swarm: agents ending then are stopped, not down.
     stopping: std::sync::atomic::AtomicBool,
 }
@@ -457,6 +492,7 @@ impl Swarm {
             stopping: std::sync::atomic::AtomicBool::new(false),
             emit: emit.clone(),
             outbox,
+            quiet: Mutex::new(String::new()),
         });
         let s = Arc::downgrade(&swarm);
         board.with_folders(Arc::new(move |id: &str| {
@@ -490,6 +526,7 @@ impl Swarm {
                     session: session_of(&id),
                     host: spec.host.trim().into(),
                     profile: spec.profile.clone(),
+                    pace: pace::before(&spec.host, &spec.profile),
                     ..Default::default()
                 },
                 key.clone(),
@@ -504,7 +541,32 @@ impl Swarm {
         let s = swarm.clone();
         tauri::async_runtime::spawn(async move {
             while let Some(m) = delivered.recv().await {
-                s.deliver(m);
+                // What is posted in one go (a task is done, so the next can start) is read in one go.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let mut news = vec![m];
+                while let Ok(m) = delivered.try_recv() {
+                    news.push(m);
+                }
+                s.deliver(news);
+            }
+        });
+        // Point whoever is free to the open tasks, when the list has changed or somebody has got free.
+        let s = Arc::downgrade(&swarm);
+        tauri::async_runtime::spawn(async move {
+            // Looks up now and then, so a stopped swarm and the files on its board aren't kept.
+            while let Some(board) = s.upgrade().map(|s| s.board.clone()) {
+                let changed = board.changed.notified();
+                if tokio::time::timeout(Duration::from_secs(5), changed)
+                    .await
+                    .is_err()
+                {
+                    continue;
+                }
+                // A coordinator hands out work piece by piece. What it gives somebody goes first.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if let Some(s) = s.upgrade() {
+                    s.point();
+                }
             }
         });
         // Watch the agents' health.
@@ -515,6 +577,7 @@ impl Swarm {
                 let Some(s) = s.upgrade() else { break };
                 s.check_health();
                 s.watch_servers();
+                s.watch_quiet();
             }
         });
         Ok(swarm)
@@ -730,13 +793,14 @@ impl Swarm {
                 .iter()
                 .map(|t| format!("{} ({})", t.id, t.title))
                 .collect();
+            let (which, back) = if open.len() == 1 {
+                ("this task", "it")
+            } else {
+                ("these tasks", "them")
+            };
             format!(
-                "{text}\n\nIt had {}: {}.",
-                if open.len() == 1 {
-                    "this task"
-                } else {
-                    "these tasks"
-                },
+                "{text}\n\nIt had {which}: {}. To have somebody else do {back}, put {back} back on the list with \
+                 board_task (`status`: open).",
                 list.join(", ")
             )
         };
@@ -863,6 +927,7 @@ impl Swarm {
                     if let Some(l) = g.get_mut(name) {
                         // Betty also starts one by itself, with what came too late for the last.
                         l.busy = true;
+                        l.stopped = false;
                         l.gathering = false;
                         if let Some(at) = l.sent.iter().position(|s| s.request) {
                             let sent = l.sent.remove(at);
@@ -883,6 +948,7 @@ impl Swarm {
                     a.why = String::new();
                     a.last_heard = board::now();
                 });
+                self.flush(name);
             }
             "message_read" => {
                 let id = s("id");
@@ -934,7 +1000,7 @@ impl Swarm {
                     || (tool.ends_with("board_task")
                         && matches!(
                             event.pointer("/args/status").and_then(Value::as_str),
-                            Some("done" | "blocked")
+                            Some("done" | "blocked" | "open")
                         ));
                 if told && let Some(l) = self.live.lock().unwrap().get_mut(name) {
                     l.posted = true;
@@ -953,6 +1019,18 @@ impl Swarm {
                     );
                 }
             }
+            "tool_result"
+                if event.get("ok") == Some(&Value::Bool(true))
+                    && s("name").ends_with("board_take") =>
+            {
+                // A new piece of work in the same turn. It is reported by itself, and has a turn's steps of its own.
+                if let Some(l) = self.live.lock().unwrap().get_mut(name) {
+                    l.posted = false;
+                    l.reply.clear();
+                    l.settled = 0;
+                    l.long_turns = 0;
+                }
+            }
             "tool_result" if event.get("ok") == Some(&Value::Bool(false)) => {
                 let out: String = s("output").chars().take(240).collect();
                 self.board
@@ -963,8 +1041,13 @@ impl Swarm {
                 let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
                 let f = |k: &str| u.get(k).and_then(Value::as_f64);
                 let used = n("prompt_tokens") + n("completion_tokens");
+                let pace = {
+                    let mut g = self.live.lock().unwrap();
+                    g.get_mut(name).and_then(|l| l.meter.add(&u))
+                };
                 self.board.update(name, |a| {
                     a.context_used = used;
+                    a.pace = pace.or(a.pace);
                     a.last_heard = board::now();
                 });
                 let mut line = format!(
@@ -1057,6 +1140,11 @@ impl Swarm {
             let Some(l) = g.get_mut(name) else { return };
             // What it was sent and hasn't read starts its next turn, unless this one failed.
             l.busy = reason != "error" && !l.sent.is_empty();
+            l.choosing = false;
+            l.stopped = reason == "cancelled";
+            if let Some(p) = l.meter.pace() {
+                pace::keep(&l.spec.host, &l.spec.profile, p);
+            }
             l.care.waiting = false;
             l.care.cut_off = reason == "error";
             if reason != "error" && reason != "cancelled" {
@@ -1077,13 +1165,21 @@ impl Swarm {
                 if l.posted || reply.is_empty() || !["done", "length"].contains(&reason.as_str()) {
                     Vec::new()
                 } else {
-                    l.woken_by
+                    let worker = l.spec.role == "worker";
+                    let mut owed: Vec<String> = l
+                        .woken_by
                         .iter()
-                        .filter(|w| {
-                            *w == "person" || (l.spec.role == "worker" && **w == self.coordinator)
-                        })
+                        .filter(|w| *w == "person" || (worker && **w == self.coordinator))
                         .cloned()
-                        .collect()
+                        .collect();
+                    // Nobody woke one that took a task from the list, but it is waited for all the same.
+                    if worker
+                        && !owed.contains(&self.coordinator)
+                        && !self.board.under_way(name).is_empty()
+                    {
+                        owed.push(self.coordinator.clone());
+                    }
+                    owed
                 };
             (reply, owed, goes_on, idle)
         };
@@ -1145,6 +1241,84 @@ impl Swarm {
             }
         }
         self.flush(name);
+        self.board.changed.notify_one();
+    }
+
+    /// Point agents with nothing to do to the open tasks: as many agents as there are tasks that can start, the quickest
+    /// first. Each is asked about a task once, and may leave it. The coordinator isn't asked: it knows the list, and
+    /// what it does itself is up to it.
+    fn point(&self) {
+        if self.is_stopping() {
+            return;
+        }
+        let mut free = Vec::new();
+        let mut asked = 0;
+        for (name, l) in self.live.lock().unwrap().iter() {
+            if l.spec.role != "worker" || !self.board.under_way(name).is_empty() {
+                continue;
+            }
+            asked += usize::from(l.choosing);
+            if l.is_free() {
+                let pace = self.board.agent(name).and_then(|a| a.pace);
+                free.push((name.clone(), pace.unwrap_or_default().writes));
+            }
+        }
+        free.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut left = self.board.ready().saturating_sub(asked);
+        for (name, _) in free {
+            if left == 0 {
+                return;
+            }
+            let mut g = self.live.lock().unwrap();
+            let Some(l) = g.get_mut(&name).filter(|l| l.is_free()) else {
+                continue;
+            };
+            let Some(text) = self.board.offer(&name) else {
+                continue;
+            };
+            if l.send(text, Vec::new(), Vec::new(), false).is_err() {
+                // Its Betty has just ended. It is asked again when it is back.
+                self.board.not_offered(&name);
+                continue;
+            }
+            l.woken = true;
+            l.choosing = true;
+            left -= 1;
+        }
+    }
+
+    /// Work can stop with tasks still on the list: everyone who was asked left them, or what they wait for is blocked.
+    /// The coordinator is told, once for every state the list is in.
+    fn watch_quiet(&self) {
+        {
+            let g = self.live.lock().unwrap();
+            let well = g
+                .get(&self.coordinator)
+                .is_some_and(|l| l.woken && l.is_free());
+            if !well
+                || g.values().any(|l| {
+                    l.at_work()
+                        || l.stopped
+                        || !l.queue.is_empty()
+                        || l.last_event.elapsed() < QUIET
+                })
+            {
+                return;
+            }
+        }
+        let left = self.board.unfinished();
+        if left.is_empty()
+            || std::mem::replace(&mut *self.quiet.lock().unwrap(), left.clone()) == left
+        {
+            return;
+        }
+        let person = self.board.called("person");
+        let text = format!(
+            "Nobody is at work, and these tasks aren't done:\n{left}\n\nGet them going: do one yourself, give it to \
+             somebody, or take what isn't needed off the list (board_task). If you are waiting for an answer from \
+             {person}, just end your turn."
+        );
+        self.board.post("board", &self.coordinator, &text, "system");
     }
 
     /// The board's word about an agent to whoever has to know: the coordinator, or about the coordinator the person.
@@ -1171,41 +1345,54 @@ impl Swarm {
         }
     }
 
-    /// A message posted on the board reaches the agents it's for: as the answer to a question one of them is waiting
-    /// on, at once as a request when the agent is idle, or between two steps when it is at work.
-    fn deliver(self: &Arc<Self>, m: Message) {
+    /// Messages posted on the board reach the agents they're for: as the answer to a question one of them is waiting on, at
+    /// once as a request when the agent is idle, or between two steps when it is at work.
+    fn deliver(self: &Arc<Self>, news: Vec<Message>) {
         let names: Vec<String> = self.live.lock().unwrap().keys().cloned().collect();
-        let to: Vec<String> = match m.to.as_str() {
-            "person" => Vec::new(),
-            "all" => names.into_iter().filter(|n| *n != m.from).collect(),
-            other => vec![other.to_string()],
-        };
-        for name in to {
-            let waiting = self
-                .board
-                .agent(&name)
-                .and_then(|a| a.question)
-                .filter(|q| q.to == m.from);
-            if let Some(q) = waiting {
-                let sent = self.live.lock().unwrap().get(&name).and_then(|l| {
-                    l.agent
-                        .as_ref()
-                        .map(|a| a.send(&json!({"type": "answer", "id": q.id, "text": m.text})))
-                });
-                if matches!(sent, Some(Ok(()))) {
-                    self.board.has_read(&name, &[m.id]);
-                    self.board.update(&name, |a| {
-                        a.question = None;
-                        a.detail = "answered; working".into();
-                    });
+        let mut hears = BTreeSet::new();
+        for m in news {
+            for name in &names {
+                if m.to != *name && (m.to != "all" || m.from == *name) {
                     continue;
                 }
+                if self.answers(name, &m) {
+                    continue;
+                }
+                if let Some(l) = self.live.lock().unwrap().get_mut(name) {
+                    l.queue.push(m.clone());
+                }
+                hears.insert(name);
             }
-            if let Some(l) = self.live.lock().unwrap().get_mut(&name) {
-                l.queue.push(m.clone());
-            }
-            self.flush(&name);
         }
+        for name in hears {
+            self.flush(name);
+        }
+    }
+
+    /// Whether a message was the answer an agent is waiting for. Then it has been given to it.
+    fn answers(&self, name: &str, m: &Message) -> bool {
+        let Some(q) = self
+            .board
+            .agent(name)
+            .and_then(|a| a.question)
+            .filter(|q| q.to == m.from)
+        else {
+            return false;
+        };
+        let sent = self.live.lock().unwrap().get(name).and_then(|l| {
+            l.agent
+                .as_ref()
+                .map(|a| a.send(&json!({"type": "answer", "id": q.id, "text": m.text})))
+        });
+        if !matches!(sent, Some(Ok(()))) {
+            return false;
+        }
+        self.board.has_read(name, &[m.id]);
+        self.board.update(name, |a| {
+            a.question = None;
+            a.detail = "answered; working".into();
+        });
+        true
     }
 
     /// Send an agent the messages waiting for it: as one request when it is idle, and as a message for its model to read
@@ -1214,6 +1401,10 @@ impl Swarm {
         let mut g = self.live.lock().unwrap();
         let Some(l) = g.get_mut(name) else { return };
         if !l.ready || l.agent.is_none() || l.care.holds() || (l.busy && !l.takes_messages) {
+            return;
+        }
+        // Its turn hasn't begun yet. A message sent now could be read before the request that starts it.
+        if l.sent.iter().any(|s| s.request) {
             return;
         }
         // What it has read on the board already isn't news. Told again after its turn, it would be taken for the latest
@@ -1282,7 +1473,7 @@ impl Swarm {
             "task" => m
                 .task
                 .and_then(|id| self.board.task(id))
-                .is_some_and(|t| t.owner == name && t.status != "done"),
+                .is_some_and(|t| t.owner == name && !t.is_over()),
             "question" => self
                 .board
                 .agent(&m.from)
@@ -1405,6 +1596,33 @@ impl Swarm {
             .filter(|w| w != "person")
             .ok_or_else(|| format!("No agent called {to}."))?;
         Ok(self.board.post("person", &to, text, "message"))
+    }
+
+    /// The person puts a task on the shared list: for an agent, or (`to` empty) for whoever is free.
+    pub fn add_task(&self, to: &str, title: &str, detail: &str) -> Result<(), String> {
+        let owner = match to.trim() {
+            "" => String::new(),
+            to => self
+                .board
+                .who(to)
+                .filter(|w| self.board.agent(w).is_some())
+                .ok_or_else(|| format!("No agent called {to}."))?,
+        };
+        let new = board::New {
+            owner,
+            title: title.into(),
+            detail: detail.into(),
+            ..Default::default()
+        };
+        self.board.add_task("person", new).map(|_| ())
+    }
+
+    /// The person moves a task: `open` (back on the list, for whoever is free) or `dropped` (not needed any more).
+    pub fn set_task(&self, id: u64, status: &str) -> Result<(), String> {
+        match self.board.set_task("person", id, status, "") {
+            (_, false) => Ok(()),
+            (why, true) => Err(why),
+        }
     }
 
     /// Call an agent, or the person (`id` "person"), something else from now on. The team hears of it with whatever it
@@ -1574,16 +1792,14 @@ mod tests {
     #[test]
     fn a_reminder_has_the_tasks_and_the_last_words() {
         assert_eq!(reminder(&[], &[], str::to_string), None);
-        let task: board::Task = board::Task {
+        let task = board::Task {
             id: 2,
             title: "the shell".into(),
             detail: "x".repeat(TASK_AGAIN + 1),
             owner: "w".into(),
             by: "lead".into(),
             status: "doing".into(),
-            note: String::new(),
-            ts: 0.0,
-            updated: 0.0,
+            ..Default::default()
         };
         let text = reminder(&[task], &[message(8, "lead", "hand it over")], |_| {
             "Ada".into()

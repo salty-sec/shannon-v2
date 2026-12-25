@@ -89,6 +89,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.late && wants('tools')) await toolsPart()
     if (o.late && wants('git')) await gitPart()
     if (o.late && wants('rewind')) await rewindPart()
+    if (o.late && wants('tasks')) await tasksPart()
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
@@ -625,6 +626,75 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
     seen = await talk(() => $$('.agent-panel .told').length === 2)
     await check('after its context was summarised it is told again what it still has', /Your context was just summarised[^]*Task 3: keep this for later/.test(seen.told[1]), seen.told[1])
+    await stopSwarm()
+  }
+
+  /** Open tasks: who takes them, what they wait for, what the person does with them, and what becomes of one nobody takes. */
+  async function tasksPart() {
+    byText('.side-item', 'Swarm')!.click()
+    fill(await until('the box for the task', () => $<HTMLTextAreaElement>('.swarm-setup textarea'), 0.5), 'Hello, team.')
+    await sleep(500)
+    enter($('.swarm-setup textarea')!)
+    const free = () => $$('.agent').length === 3 && ['lead', 'helper', 'other'].every((n) => state(n) === 'free')
+    await until('the team to be free', () => free() && /I read/.test(board()), 1)
+    const row = (title: string) => ($$('.board-task') as HTMLDetailsElement[]).find((t) => t.querySelector('summary')!.textContent?.startsWith(title))
+    /** How it is going with a task, as the list says it: "other, in 0:02". */
+    const line = (title: string) => (row(title)?.querySelector('summary')!.textContent ?? '').slice(title.length)
+    const click = (title: string, what: string) => {
+      row(title)!.open = true
+      ;[...row(title)!.querySelectorAll<HTMLElement>('.task-do .btn')].find((b) => b.textContent === what)!.click()
+    }
+
+    await send('hand out: slow piece > helper; first piece > other; second piece; third piece in page.js; the rest after 1 2 3 4')
+    await until('the last one to be on the list', () => line('the rest'), 0.5)
+    const waits = line('the rest')
+    await check('an open task says what it waits for', /^for whoever is free once #/.test(waits), waits)
+    await until('the open ones to be done', () => /^other, in/.test(line('second piece')) && /^other, in/.test(line('third piece')), 0.3)
+    await picture('quick-one-took-them')
+    await check('a quick agent takes open tasks while a slow one is still at its first', /^helper for/.test(line('slow piece')), line('slow piece'))
+    await until('all to be done', () => /^(helper|other), in/.test(line('the rest')), 0.5)
+    await check('the coordinator hears who is free, and when that was all', /other is free now, and no open task can start/.test(board()) && /That was the last task on the list/.test(board()), words('.bm').slice(-4).join(' | '))
+    await until('the team to be free', free, 0.5)
+
+    // The person adds one.
+    labelled('Add a task')!.click()
+    fill(await until('the form', () => $<HTMLInputElement>('.task-new input'), 0.1), 'a poem')
+    fill($<HTMLTextAreaElement>('.task-new textarea')!, 'Four lines.')
+    await sleep(100)
+    await picture('add-a-task')
+    byText('.task-new .btn', 'Add')!.click()
+    await until('it to be done', () => /^(helper|other), in/.test(line('a poem')), 0.5)
+    await check('a task the person adds is taken, and they hear of it', !$('.task-new') && words('.bm.task').some((m) => /to You: Task 6 \(a poem\) is done/i.test(m)), words('.bm.task').slice(-3).join(' | '))
+    await until('the team to be free', free, 0.5)
+
+    // Taken away from the one who has it.
+    await send('hand out: slow sums > helper')
+    await until('it to be at work', () => /^helper for/.test(line('slow sums')) && /bash/.test(card('helper').textContent ?? ''), 0.3)
+    await sleep(500)
+    click('slow sums', 'Put back on the list')
+    await until('the other to take it', () => /^other for/.test(line('slow sums')), 0.3)
+    await until('it to be done', () => /^other, in/.test(line('slow sums')), 0.5)
+    await check('a task put back on the list goes to somebody else, and who had it stops', /Stop working on it/.test(board()), words('.bm').slice(-3).join(' | '))
+    await until('the team to be free', free, 0.5)
+
+    // Nobody wants it.
+    await send('hand out: leave this')
+    await until('the coordinator to be told', () => /Nobody is at work, and these tasks aren/.test(board()), 0.8)
+    await check('a task that nobody takes stays open', line('leave this') === 'for whoever is free', line('leave this'))
+    await until('the team to be free', free, 0.5)
+    click('leave this', 'Not needed')
+    await until('it to be off the list', () => line('leave this') === 'not needed any more', 0.1)
+    await picture('nobody-took-it')
+
+    // The last piece waits for the others, and is the coordinator's own.
+    await send('hand out: a page > helper; the whole > lead after 9')
+    const both = /I read:[^]*Task 9 \(a page\) is done[^]*Task 10 \(the whole\), which is yours, can start now/
+    await until('it to hear', () => $$('.bm.message').some((m) => /can start now/.test(m.textContent ?? '')), 0.5)
+    await check('it hears in one go that a task is done and what can start now', $$('.bm.message').some((m) => both.test(m.textContent ?? '')), words('.bm.message').slice(-2).join(' | '))
+    await until('the team to be free', free, 0.5)
+    click('the whole', 'Not needed')
+    await until('it to be off the list', () => line('the whole') === 'not needed any more', 0.1)
+    await check('what isn’t needed doesn’t count', $('.tasks-pane header em')?.textContent === '8/8', $('.tasks-pane header em')?.textContent ?? '')
     await stopSwarm()
   }
 

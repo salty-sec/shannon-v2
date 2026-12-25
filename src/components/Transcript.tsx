@@ -65,7 +65,9 @@ export function about(name: string, a: any): string {
     case 'board_post':
       return `to ${a.to}: ${str(a.text).split('\n')[0]}`
     case 'board_assign':
-      return `${a.title} → ${a.to}`
+      return `${a.title} → ${a.to || 'whoever is free'}`
+    case 'board_take':
+      return a.id ? str(a.id) : 'the first that can start'
     case 'board_task':
       return `${a.id} ${a.status}${a.note ? `: ${str(a.note).split('\n')[0]}` : ''}`
     case 'board_put_file':

@@ -14,7 +14,10 @@ the Betty that asked (one on the other computer); to "unplug once" or "lock once
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
 it does the task. Some work has no end of its own: "keep at it until told" goes on step by step until it is told to hand
 it over, "work without end" until Betty ends the turn. "Keep this for later" it leaves as it is, and "fill up" fills its
-context, after which it needs to be told what it still has. POSTed a recording, it says how long it is and whether there was sound in it.
+context, after which it needs to be told what it still has. Told as the coordinator to "hand out: ...", it puts each piece
+named there on the shared list: "write it > NAME" for that agent, the others open, "write it after 1 2" and "write it in
+FILE" as they say. A worker takes the open pieces one after the other, except those called "leave ...", and is longer at
+those called "slow ...", unless it is told to stop. POSTed a recording, it says how long it is and whether there was sound in it.
 
 Asked for one of the pieces of work in WORK, it does them step by step with the tools named there, in a repository that
 tests/run.sh makes for the git part.
@@ -86,6 +89,26 @@ def think(body):
             return "", tool("bash"), {"command": f"sleep {0 if work[0] == 'without end' else 4 if work[0] == 'until told' else 1}; echo step {steps + 1}"}
         given = next(text(m) for m in reversed(messages) if task("\n" + text(m)))
         return done("\n" + given, f"Handed over, {enough!r} being said.")
+    out = "hand out: "
+    if out in user and "a worker on a small team" not in system:
+        pieces = user.split(out)[-1].split("\n")[0].split("; ")
+        given = sum(m["role"] == "tool" for m in messages[at:])
+        if given == len(pieces):
+            return "Handed out.", None, None
+        piece = re.match(r"(?P<title>.+?)(?: > (?P<to>\w+))?(?: after (?P<after>[\d ]+))?(?: in (?P<file>\S+))?$", pieces[given])
+        new = {"title": piece["title"], "to": piece["to"], "after": [int(n) for n in (piece["after"] or "").split()], "files": [piece["file"]] if piece["file"] else []}
+        return "", tool("board_assign"), {k: v for k, v in new.items() if v}
+    if "a worker on a small team" in system and re.search(r"tasks that can start now:|open work on the shared list|is yours now|worked slowly|\nTask \d+: slow", text(last)):
+        if "worked slowly" in text(last):
+            if "Stop working on it" in said:
+                return "Stopped.", None, None
+            return done([text(m) for m in messages if task(text(m))][-1], "Made it, slowly.")
+        if task(text(last)):
+            if "\nTask " + task(text(last))[1] + ": slow" in text(last):
+                return "", tool("bash"), {"command": "sleep 9; echo worked slowly"}
+            return done(text(last), "Made it.")
+        wanted = [n for n, title in re.findall(r"\n- (\d+): (.+)", text(last)) if not title.startswith("leave")]
+        return ("", tool("board_take"), {"id": int(wanted[0])}) if wanted else ("Not for me.", None, None)
     if last["role"] == "tool":
         if text(last).startswith("Task "):
             return "That is done.", None, None

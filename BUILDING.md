@@ -122,7 +122,7 @@ microphone, in folders of their own, so nothing of yours is used or changed:
 ```sh
 (cd src-tauri && cargo build)      # a development build, and Betty on your PATH
 npm run dev &                      # the interface
-tests/run.sh                       # all ten, side by side; or one of them: tests/run.sh recovery
+tests/run.sh                       # all of them, side by side; or one of them: tests/run.sh recovery
 ```
 
 `names` renames agents while their swarm runs, `servers` starts and stops model servers (one of them broken), `voice`
@@ -131,7 +131,8 @@ writes to an agent at work, lets a turn run out of steps and fills a context, `r
 for `ssh` plays that one) and its model. `tools` adds an MCP server from a stand-in registry, here and on that computer.
 `git` has one conversation work in a worktree of its own and another in the folder, settles the line that both changed,
 and brings the work in. `rewind` closes a conversation, opens it again, goes back to before its first request, and
-checks that a line its owner wrote meanwhile is still there.
+checks that a line its owner wrote meanwhile is still there. `tasks` has a quick and a slow agent share a list of open
+tasks, adds one, takes one away from an agent at work, and leaves one that nobody wants.
 `PICTURES=folder` keeps pictures of the screens.
 
 To work on the interface alone, run `npx vite` and open `http://127.0.0.1:1420` in a browser: outside the app it shows
@@ -150,8 +151,8 @@ cd src-tauri
 cargo run --example swarm -- ~/.config/shannon-v2/swarm.json "Build a small inventory tool, split across the team..."
 ```
 
-It prints the board's messages, each agent's status changes and steps as they happen, and stops when the coordinator
-reports to you (or after `SWARM_MINUTES`, 30 by default).
+It prints the board's messages and tasks, each agent's status changes and steps as they happen, and stops when every
+task is done and the coordinator has reported to you (or after `SWARM_MINUTES`, 30 by default).
 
 ## When a step fails
 

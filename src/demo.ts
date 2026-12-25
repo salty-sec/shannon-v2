@@ -83,10 +83,11 @@ async function conversation(s: string, request: string) {
 // ── The swarm ─────────────────────────────────────────────────────────────────
 type Any = Record<string, any>
 export const NAMES: Record<string, string> = { lead: 'Ada', builder: 'Big Red', tester: 'Pip' }
+const PACES: Record<string, Any> = { lead: { writes: 38, step: 9 }, builder: { writes: 112, step: 4 }, tester: { writes: 21, step: 16 } }
 function team() {
   const t = now()
-  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', since: t, why: '', needs: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, question: null, session: `swarm:${name}` })
-  const task = (id: number, owner: string, title: string, status: string, note = ''): Any => ({ id, title, detail: `**${title}.** Put the finished files on the board, with how you checked them.`, owner, by: 'lead', status, note, ts: t - 500 + id * 20, updated: t - 90 + id * 10 })
+  const agent = (name: string, role: string, machine: string, model: string, status: string, used: number, max: number, detail = ''): Any => ({ name, called: NAMES[name], seat: 0, host: '', profile: '', since: t, why: '', needs: '', role, machine, model, status, detail, context_used: used, context_max: max, last_heard: t - 3, pace: PACES[name], question: null, session: `swarm:${name}` })
+  const task = (id: number, owner: string, title: string, status: string, note = ''): Any => ({ id, title, detail: `**${title}.** Put the finished files on the board, with how you checked them.`, owner, by: 'lead', status, note, after: [], files: [], ts: t - 500 + id * 20, began: status === 'todo' ? 0 : t - 440 + id * 60, updated: t - 90 + id * 10 })
   return {
     agents: [agent('lead', 'coordinator', 'Workstation', 'Qwen 3 Coder 80B', 'working', 61200, 262144), agent('builder', 'worker', 'Laptop', 'Gemma 4 27B', 'working', 47800, 131072), agent('tester', 'worker', 'Mini PC', 'Mistral Small 4', 'idle', 46100, 65536)],
     messages: [
@@ -97,7 +98,7 @@ function team() {
       { id: 5, ts: t - 290, from: 'lead', to: 'tester', text: '2 is right, keep it.', kind: 'message' },
       { id: 6, ts: t - 120, from: 'lead', to: 'builder', text: 'index.html, converting as you type\nPlain HTML, no libraries.', kind: 'task', task: 3 },
     ],
-    tasks: [task(1, 'builder', 'units.py, with convert() for length and mass', 'done', '14 tests pass.'), task(2, 'tester', 'Tests for the command line', 'done', 'All 9 pass against cli.py.'), task(3, 'builder', 'index.html, converting as you type', 'doing'), task(4, 'tester', 'Check the page in a browser', 'todo')] as Any[],
+    tasks: [task(1, 'builder', 'units.py, with convert() for length and mass', 'done', '14 tests pass.'), task(2, 'tester', 'Tests for the command line', 'done', 'All 9 pass against cli.py.'), task(3, 'builder', 'index.html, converting as you type', 'doing'), task(4, 'tester', 'Check the page in a browser', 'todo'), { ...task(5, '', 'Temperatures: °C, °F and K', 'todo'), files: ['units.py'] }, { ...task(6, '', 'A README with three examples', 'todo'), after: [3, 5], files: ['README.md'] }] as Any[],
     files: [{ name: 'units.py', by: 'builder', ts: t - 280, size: 1420, text: true }, { name: 'test_cli.py', by: 'tester', ts: t - 300, size: 2210, text: true }, { name: 'index.html', by: 'builder', ts: t - 40, size: 780, text: true }, { name: 'sounds/done.wav', by: 'builder', ts: t - 35, size: 88244, text: false }] as Any[],
     activity: { lead: [{ ts: t - 5, what: 'tool', text: 'bash python3 -m unittest -v' }], builder: [{ ts: t - 3, what: 'tool', text: 'write index.html' }], tester: [{ ts: t - 60, what: 'reply', text: 'All 9 pass.' }] },
   }
@@ -114,10 +115,14 @@ function play() {
     Object.assign(a, change, { last_heard: now() })
     void emit('swarm', { type: 'agent', agent: { ...a } })
   }
-  const task = (n: number, status: string, note = '') => emit('swarm', { type: 'task', task: { ...swarm!.tasks[n - 1], status, note, updated: now() } })
+  const task = (n: number, status: string, note = '', owner?: string) => {
+    const t = swarm!.tasks[n - 1]
+    Object.assign(t, { status, note, updated: now(), began: t.began || now(), owner: owner ?? t.owner })
+    void emit('swarm', { type: 'task', task: { ...t } })
+  }
   const scene = [
     () => void say('builder', 'lead', 'The page is on the board. It converts on every keystroke and says so when a unit is unknown.'),
-    () => (void task(3, 'done', 'Works in Firefox and Chromium.'), agent('builder', { status: 'idle', context_used: 52400 })),
+    () => (void task(3, 'done', 'Works in Firefox and Chromium.'), void task(5, 'doing', '', 'builder'), agent('builder', { status: 'working', detail: 'board_take', context_used: 52400 })),
     () => (void say('lead', 'tester', 'Check the page in a browser\nTry a negative number and an empty box.', 'task'), void task(4, 'doing'), agent('tester', { status: 'working', context_used: 48900 })),
     () => (agent('tester', { status: 'working', context_used: 57300, question: { id: 'q', text: 'Should an empty box show nothing, or 0?', options: ['Nothing', '0'], to: 'person' } }), void say('tester', 'person', 'Should an empty box show nothing, or 0?', 'question')),
     () => (agent('builder', { status: 'recovering', since: now(), detail: 'starting its model' }), void say('board', 'person', 'Big Red’s model server stopped. It is being brought back, and Big Red goes on when it is there.', 'note')),
@@ -233,6 +238,18 @@ export function answer(): (cmd: string, args: any) => Promise<unknown> {
         return null
       case 'swarm_post':
         return emit('swarm', { type: 'message', message: { id: Date.now(), ts: now(), from: 'person', to: args.to, text: args.text, kind: 'message' } })
+      case 'swarm_task_add': {
+        const t = { id: swarm!.tasks.length + 1, title: args.title, detail: args.detail, owner: args.to, by: 'person', status: 'todo', note: '', after: [], files: [], ts: now(), began: 0, updated: now() }
+        swarm!.tasks.push(t)
+        void emit('swarm', { type: 'task', task: t })
+        return null
+      }
+      case 'swarm_task_set': {
+        const t = swarm!.tasks.find((x) => x.id === args.id)!
+        Object.assign(t, args.status === 'open' ? { status: 'todo', owner: '', began: 0 } : { status: 'dropped' }, { updated: now() })
+        void emit('swarm', { type: 'task', task: { ...t } })
+        return null
+      }
       case 'swarm_retry': {
         const a = swarm?.agents.find((x) => x.name === args.id)
         if (!a) return null

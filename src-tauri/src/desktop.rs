@@ -249,6 +249,29 @@ async fn swarm_post(hub: H<'_>, to: String, text: String) -> Result<(), String> 
         .map(|_| ())
 }
 
+/// Put a task on the team's shared list: for one agent (by its id), or with `to` empty for whoever is free.
+#[tauri::command]
+async fn swarm_task_add(
+    hub: H<'_>,
+    to: String,
+    title: String,
+    detail: String,
+) -> Result<(), String> {
+    hub.swarm()
+        .await
+        .ok_or("No swarm is running.")?
+        .add_task(&to, &title, &detail)
+}
+
+/// Move a task on the shared list: `open` (for whoever is free) or `dropped`.
+#[tauri::command]
+async fn swarm_task_set(hub: H<'_>, id: u64, status: String) -> Result<(), String> {
+    hub.swarm()
+        .await
+        .ok_or("No swarm is running.")?
+        .set_task(id, &status)
+}
+
 /// Bring back an agent that is down, or whose model server is (by its id).
 #[tauri::command]
 async fn swarm_retry(hub: H<'_>, id: String) -> Result<(), String> {
@@ -581,6 +604,8 @@ pub fn run() {
             swarm_stop,
             swarm_state,
             swarm_post,
+            swarm_task_add,
+            swarm_task_set,
             swarm_rename,
             swarm_retry,
             awake,

@@ -336,6 +336,10 @@ impl Swarm {
 
     /// Its Betty ended.
     pub(super) fn ended(self: &Arc<Self>, id: &str, code: Option<i32>) {
+        if self.care(id, |l| l.choosing) == Some(true) {
+            // It never got to say whether it takes one of the open tasks.
+            self.board.not_offered(id);
+        }
         let Some((said, host, resumes, tries)) = self.care(id, |l| {
             l.agent = None;
             l.care.cut_off |= l.busy;
@@ -597,6 +601,7 @@ impl Swarm {
             }
         }
         self.flush(id);
+        self.board.changed.notify_one();
     }
 
     /// The person wants it back: start what isn't running, or try again at once.
