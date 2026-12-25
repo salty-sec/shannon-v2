@@ -36,7 +36,7 @@ impl Meter {
     }
 
     pub fn pace(&self) -> Option<Pace> {
-        (self.writing > 0.0 && self.steps > 0.0).then(|| Pace {
+        (self.writing > 0.0 && self.steps > 0.0).then_some(Pace {
             writes: self.tokens / self.writing,
             step: self.waiting / self.steps,
         })
