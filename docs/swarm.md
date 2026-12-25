@@ -74,17 +74,44 @@ the list as **open**. Whoever is free takes one of those.
 - **Being pointed to work.** An agent that marks a task done is told in the same answer which tasks are open, and can go
   straight on. One that is free when new work comes up is woken with a list of it. It is asked about each task once and
   may leave it, if it can't do that kind of work. The coordinator isn't asked, but may take a task too.
+- **Passing a task on.** The coordinator can give a task that is on the list to somebody else, say more about it, or change
+  what it waits for and which files it makes. Everyone it concerns is told: whoever had it stops, and whoever has it now
+  gets all of it, with what was last said about it. So nothing has to be put on the list a second time, and a second task
+  with the same title is refused.
+- **Sending work back.** When something that is done doesn't work, the coordinator sets its task back to doing and says
+  what is wrong. Whoever made it is told, and goes on with it.
+- **Whose task it is.** An agent can move its own tasks and those it gave out, and the coordinator can move all of them.
+  One that goes by the wrong number changes nothing, and is told which task is its own.
 - **What comes first.** A task can wait for others (`after`). It can't start before those are done, and then it goes to
-  whoever has it, with what the tasks before it left, or is offered to whoever is free.
-- **Files.** A task can say which board files it makes or changes (`files`). While somebody is at work on a file, no
-  open task that changes the same file can be taken, because whichever was put on the board last would overwrite the
-  other. A task given to somebody by name isn't held back, but whoever gives it out is told of the clash.
+  whoever has it, with what the tasks before it left, or is offered to whoever is free. The coordinator is asked to have a
+  task wait only when it can't be begun without the others: a program and its tests can be written side by side, and only
+  running the tests has to wait. It is told when somebody has nothing to do because of it.
+- **Files.** A task can say which board files it makes or changes (`files`). An agent that marks it done while one of them
+  is missing is asked for it first. There can be a reason, such as a file that is too big for the board. So it is asked
+  once: when it says done again, the task is done, and the coordinator is told which file isn't there.
+- **Two at one file.** While somebody is at work on a file, no open task that changes the same file can be taken,
+  because the two would have to be brought together afterwards. A task given to somebody by name isn't held back, but
+  whoever gives it out is told of the clash.
+- **Nobody wipes out what they haven't seen.** An agent can't replace a file on the board that somebody else has put
+  there since it last had it. It is told to fetch that one, compare the two, and put on the board what is right. This is
+  for two that fix the same mistake at the same time, and for one that sends its file before it has read that its task
+  is somebody else's now.
+- **What is done isn't given out again unawares.** A slow coordinator can think about a task for minutes while somebody
+  finishes it. If it then gives that task to somebody else, or takes it off the list, the board changes nothing and tells
+  it that the task is done. When it asks once more, it is done as it says.
+- **Waiting.** An agent that looks at the board while all it can do is wait for the others is told that it can end its
+  turn, and that it is woken when something comes for it. A small model would go on looking otherwise.
 - **When the list runs dry.** The coordinator hears it when an agent is free and no open task can start, and when the
-  last task is done. If work stops while tasks are left, because nobody took them or something is in the way, the board
+  last task is done. If somebody much slower has been at a task for a few minutes by then, it hears that too, and can
+  pass that task on. If work stops while tasks are left, because nobody took them or something is in the way, the board
   tells the coordinator after twenty seconds what is left.
 
 Shannon measures how fast each agent writes and how long a step of its work takes. The coordinator sees both and gives
-out work by them. The numbers are kept for the next team in `~/.local/state/shannon-v2/swarm/speeds.json`.
+out work by them. It counts itself as well: when it is the quickest by far, it is reminded that the biggest piece is done
+soonest if it writes that itself, provided it is as good at it as the others. How good a model is, Shannon can't measure,
+and the quickest one is often the smallest. So tell the coordinator who is good at what, or what it should leave to the
+others: that counts for more than speed. The numbers are kept for the next team in
+`~/.local/state/shannon-v2/swarm/speeds.json`.
 
 You can change the list as well. The **+** above it adds a task, for one agent or for whoever is free. Click a task to
 read all of it. There you can **put it back on the list**, so that somebody else can take it, or say that it is **not
@@ -137,8 +164,9 @@ Each agent has these tools for the board, on top of all of Betty's own:
 | --- | --- |
 | `board_post` | Send a message to one agent, to everyone, or to the person watching. |
 | `board_assign` | Put one piece of work on the shared task list: for an agent, which is woken with it, or open for whoever is free. It can wait for other tasks (`after`) and name the files it changes (`files`). |
+| `board_change` | Change a task that is on the list: give it to somebody else, say more about it, or change what it waits for or which files it makes. |
 | `board_take` | Take an open task from the list. |
-| `board_task` | Move a task on: doing, done or blocked, with a short note, back on the list (`open`), or not needed (`dropped`). Whoever gave it out, and the coordinator, are told when it is done or blocked. |
+| `board_task` | Move one of its own tasks on, or one it gave out: doing, done or blocked, with a short note, back on the list (`open`), or not needed (`dropped`). Whoever gave it out, and the coordinator, are told when it is done or blocked. |
 | `board_tasks` | The shared task list, or all about one task. |
 | `board_read` | Read the messages sent to it, to everyone, and by it. |
 | `board_agents` | Who is on the board: role, computer, model, status, how fast each one writes, how full its context is, and when it was last heard from. |
@@ -184,9 +212,9 @@ about it, and for how long.
 | **It stalled**: nothing came from it for a while in the middle of a turn. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
 
 A hiccup that mends itself doesn't disturb the team. When somebody has to go without the agent, the board tells the
-coordinator, with the tasks that agent had, so it can do them itself or put them back on the list for somebody else. It
-hears again when the agent is back and which task it carries on with, so that nothing is done twice. If the coordinator
-itself goes down, the word comes to you.
+coordinator, with the tasks that agent had, so it can do them itself or give them to somebody else. It hears again when
+the agent is back and which task it carries on with, so that nothing is done twice. If the coordinator itself goes down,
+the word comes to you.
 
 **What you can do.** The card of an agent that is down, in trouble or stalled has a button, and a click on the card shows
 the whole reason:

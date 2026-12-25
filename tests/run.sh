@@ -11,7 +11,8 @@
 #                                    and on another computer), or git (a conversation in a worktree of its own, whose work
 #                                    is brought in, with a conflict on the way, and one that works in the folder), or rewind
 #                                    (going back to before a request, in a conversation that was closed and opened again),
-#                                    or tasks (open tasks that whoever is free takes from the team's shared list)
+#                                    or tasks (open tasks that whoever is free takes from the team's shared list, and one
+#                                    that is passed on to somebody else)
 #   PICTURES=folder tests/run.sh     with pictures of the screens (PALETTE=dusk, or another, for how it looks in that one)
 set -euo pipefail
 cd "$(dirname "$0")"

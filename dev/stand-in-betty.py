@@ -155,8 +155,9 @@ class Session:
 
     def coordinator(self, text):
         team = {"builder", "tester"}
-        reports = team & set(re.findall(r"from (\w[\w-]*)", text))
-        if "from person" in text:
+        senders = set(re.findall(r"^From (\w[\w-]*)", text, re.M))
+        reports = team & senders
+        if "person" in senders:
             self.words("Two pieces: the converter and its command line. I'll hand them out. ", "thinking")
             self.step()
             self.mcp("board", "board_agents", {})

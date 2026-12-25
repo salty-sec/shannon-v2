@@ -695,6 +695,18 @@ export async function selftest(o: SelftestOptions, parts: string) {
     click('the whole', 'Not needed')
     await until('it to be off the list', () => line('the whole') === 'not needed any more', 0.1)
     await check('what isn’t needed doesn’t count', $('.tasks-pane header em')?.textContent === '8/8', $('.tasks-pane header em')?.textContent ?? '')
+
+    // One says it is done before its file is there. Then somebody else gets it.
+    const forgotten = 'what helper forgets'
+    await send(`hand out: ${forgotten} > helper in late.js`)
+    await until('the coordinator to hear of it', () => /That is done\.\s*\(posted for helper, which ended its turn without posting\)/.test(board()), 0.5)
+    await check('a task isn’t done before its file is on the board, and one that says so all the same is reported', /^helper/.test(line(forgotten)) && !/, in/.test(line(forgotten)), line(forgotten))
+    await until('the team to be free', free, 0.5)
+    await send('pass 11 on to other')
+    await until('it to be done', () => /^other, in/.test(line(forgotten)), 0.5)
+    await check('the coordinator gives a task on the list to somebody else, and who had it stops', /Task 11 \(what helper forgets\) is other’s now\. Stop working on it/.test(board()), words('.bm').slice(-3).join(' | '))
+    await picture('passed-on')
+    await until('the team to be free', free, 0.5)
     await stopSwarm()
   }
 
@@ -935,7 +947,7 @@ export async function selftest(o: SelftestOptions, parts: string) {
     await send('What did you hear?')
     const heard = await until('what the coordinator was told', () => words('.bm').slice(said).find((b) => /I read:/.test(b)), 0.5)
     await check('the others are told of a new name with their next message', /\(Big Red is called Clifford from now on\.\)/.test(heard), heard.slice(0, 300))
-    await check('messages reach a model with the person’s name', /from Sam, the person you work for/.test(heard))
+    await check('messages reach a model with the person’s name', /From Sam, the person you work for:/.test(heard))
     await until('everyone to be free', () => $$('.agent.working').length === 0, 0.5)
     await send('for Clifford: write another')
     await until('the second task', () => $$('.board-task.done').length === 2, 0.5)
