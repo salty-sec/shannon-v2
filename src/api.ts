@@ -74,6 +74,8 @@ export interface BoardAgent {
   context_used: number
   context_max: number
   last_heard: number
+  /** How fast it is: tokens written in a second, and seconds for a step of its work. Null until it has worked. */
+  pace?: { writes: number; step: number } | null
   /** Whether it can open web pages (its Betty found a browser there); null until it has said which tools it has. */
   pages?: boolean | null
   question: { id: string; text: string; options: string[]; to: string } | null
@@ -100,11 +102,18 @@ export interface BoardTask {
   id: number
   title: string
   detail: string
+  /** Who does it; empty while it is open, for whoever is free. */
   owner: string
   by: string
-  status: 'todo' | 'doing' | 'done' | 'blocked'
+  /** `dropped`: it isn't needed any more. */
+  status: 'todo' | 'doing' | 'done' | 'blocked' | 'dropped'
   note: string
+  /** The tasks that have to be done first, and the board files it makes or changes (an older Shannon says neither). */
+  after?: number[]
+  files?: string[]
   ts: number
+  /** When somebody began with it; 0 before that. */
+  began?: number
   updated: number
 }
 
@@ -332,6 +341,9 @@ export const api = {
   swarmStop: () => invoke<void>('swarm_stop'),
   swarmState: () => invoke<BoardSnapshot | null>('swarm_state'),
   swarmPost: (to: string, text: string) => invoke<void>('swarm_post', { to, text }),
+  /** A task for one agent, or (`to` empty) for whoever is free. */
+  swarmTaskAdd: (to: string, title: string, detail: string) => invoke<null>('swarm_task_add', { to, title, detail }),
+  swarmTaskSet: (id: number, status: 'open' | 'dropped') => invoke<null>('swarm_task_set', { id, status }),
   /** Call an agent (its `name`), or the person ("person"), something else from now on. */
   swarmRename: (id: string, called: string) => invoke<void>('swarm_rename', { id, called }),
   /** Bring back an agent that is down, or whose model server is. */

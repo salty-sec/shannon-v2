@@ -154,7 +154,8 @@ class Session:
         self.step(stop="end")
 
     def coordinator(self, text):
-        workers = re.findall(r"from (\w[\w-]*)", text)
+        team = {"builder", "tester"}
+        reports = team & set(re.findall(r"from (\w[\w-]*)", text))
         if "from person" in text:
             self.words("Two pieces: the converter and its command line. I'll hand them out. ", "thinking")
             self.step()
@@ -163,20 +164,22 @@ class Session:
                                 ("tester", "cli.py: `python3 cli.py 5 km mi` prints `5 km = 3.107 mi`. Test it too.")):
                 self.mcp("board", "board_post", {"to": name, "text": f"Your piece: {piece} Put it on the board when it passes."})
             self.words("Handed out both pieces.")
-        elif workers and workers[-1] in ("builder", "tester"):
+        elif reports:
             self.mcp("board", "board_files", {})
             self.tool("bash", {"command": "python3 -m unittest -q"}, "Ran 18 tests in 0.05s\n\nOK", seconds=0.8)
-            if os.path.exists("reported"):
-                pass
-            elif os.path.exists("half"):
-                open("reported", "w").close()
+            # Who has reported so far, in a file so that it outlives a restart. Two reports can come in one message.
+            heard = set()
+            if os.path.exists("heard"):
+                with open("heard") as f:
+                    heard = set(f.read().split())
+            with open("heard", "w") as f:
+                f.write(" ".join(sorted(heard | reports)))
+            if heard != team and heard | reports == team:
                 with open("converter.zip", "wb") as f:
                     f.write(b"PK\x05\x06" + bytes(18))
                 if "person" in self.servers:
                     self.mcp("person", "send_file", {"path": "converter.zip", "note": "The converter, its command line and the tests."})
                 self.mcp("board", "board_post", {"to": "person", "text": "The unit converter is done: units.py and cli.py, 18 tests pass. I sent you converter.zip."})
-            else:
-                open("half", "w").close()
             self.words("Checked.")
         self.step(stop="end")
 

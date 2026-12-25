@@ -266,8 +266,9 @@ there: its files, its commands, its model. The conversations you had there are i
 ![A swarm at work: three agents at the top, their shared task list, the files they handed over, and the message board](images/swarm.webp)
 
 For bigger work, open **Swarm** in the sidebar. You put a team together, each agent with a name, a computer and a model.
-One of them is the coordinator. It takes your task, splits it up, hands out the parts and checks what comes back. You
-watch them talk on a message board, and can write to any of them.
+One of them is the coordinator. It takes your task, splits it up, hands out the parts and checks what comes back. Parts
+that nobody has yet stay open on a shared list, and whoever is done early takes the next one. You watch them talk on a
+message board, can write to any of them, and can add tasks of your own.
 
 It works best when every agent has a model of its own, on its own computer. Agents that share one model server usually
 have to take turns.

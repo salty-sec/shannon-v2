@@ -65,6 +65,20 @@ export const inOrder = (agents: BoardAgent[]) => [...agents].sort((a, b) => (a.r
 export const unread = (m: BoardMessage, names: string[]) =>
   !m.read || m.from === 'board' || m.to === 'person' ? [] : (m.to === 'all' ? names.filter((n) => n !== m.from) : [m.to]).filter((n) => !m.read!.includes(n))
 
+/** Open: nobody has it yet, and whoever is free may take it. */
+export const isOpen = (t: BoardTask) => !t.owner && t.status !== 'done' && t.status !== 'dropped'
+
+const numbers = (ids: number[]) => ids.map((id) => `#${id}`).join(ids.length > 2 ? ', ' : ' and ')
+/** What keeps a task from starting, as in "once #2 is done"; empty when nothing does (src-tauri/src/board/list.rs decides). */
+export function waitsFor(t: BoardTask, all: BoardTask[]): string {
+  if (t.status !== 'todo') return ''
+  const going = (o: BoardTask) => o.status !== 'done' && o.status !== 'dropped'
+  const before = all.filter((o) => t.after?.includes(o.id) && going(o))
+  if (before.length) return `once ${numbers(before.map((o) => o.id))} ${before.length > 1 ? 'are' : 'is'} done`
+  const same = isOpen(t) && all.find((o) => o.id !== t.id && o.owner && going(o) && o.status !== 'blocked' && !waitsFor(o, all) && o.files?.some((f) => t.files?.includes(f)))
+  return same ? `once #${same.id} is done with ${same.files!.find((f) => t.files!.includes(f))}` : ''
+}
+
 /** Each agent's colour (a class, .who-N in styles.css) and its face, by its place in the team. */
 const FACES: Companion[] = ['professor', 'cat', 'snail', 'armadillo', 'spider', 'shrimp']
 export const faceOf = (at: number): Companion => FACES[Math.max(0, at) % FACES.length]
