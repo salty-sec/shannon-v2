@@ -8,7 +8,14 @@
 
 use crate::ssh;
 use serde_json::Value;
-use std::{path::PathBuf, process::Stdio, sync::Arc};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
@@ -238,6 +245,19 @@ pub async fn profiles(host: Option<&str>, quiet: bool) -> Result<Value, String> 
     })
 }
 
+/// How many Bettys that Shannon started haven't ended yet.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Wait until every Betty has ended, for up to `limit`: the few seconds that [`Agent::stop`] allows them.
+pub async fn all_ended(limit: std::time::Duration) {
+    let _ = tokio::time::timeout(limit, async {
+        while RUNNING.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+}
+
 impl Agent {
     /// Start Betty. Everything it says goes to `out`, ending with `Output::Exited`.
     pub async fn start(
@@ -301,6 +321,7 @@ impl Agent {
             }
             // Dropping stdin tells Betty to finish its turn and end.
         });
+        RUNNING.fetch_add(1, Ordering::SeqCst);
         let child = Arc::new(Mutex::new(Some(child)));
         let err_out = out.clone();
         tauri::async_runtime::spawn(async move {
@@ -326,6 +347,7 @@ impl Agent {
                 Some(c) => c.wait().await.ok().and_then(|s| s.code()),
                 None => None,
             };
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
             let _ = out.send(Output::Exited(code));
         });
         Ok(Agent { input, child })

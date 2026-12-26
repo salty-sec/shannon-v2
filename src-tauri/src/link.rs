@@ -725,8 +725,7 @@ pub async fn serve() -> Result<(), String> {
     }
     link.stop();
     hub.close().await;
-    // The agents get the few seconds that ending a session allows them.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    crate::agent::all_ended(Duration::from_secs(5)).await;
     Ok(())
 }
 
