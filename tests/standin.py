@@ -16,8 +16,10 @@ it does the task. Some work has no end of its own: "keep at it until told" goes 
 it over, "work without end" until Betty ends the turn. "Keep this for later" it leaves as it is, and "fill up" fills its
 context, after which it needs to be told what it still has. Told as the coordinator to "hand out: ...", it puts each piece
 named there on the shared list: "write it > NAME" for that agent, the others open, "write it after 1 2" and "write it in
-FILE" as they say. A worker takes the open pieces one after the other, except those called "leave ...", and is longer at
-those called "slow ...", unless it is told to stop. POSTed a recording, it says how long it is and whether there was sound in it.
+FILE" as they say. Told to "pass 3 on to NAME", it gives a task that is on the list to somebody else. A worker takes the
+open pieces one after the other, except those called "leave ...", and is longer at those called "slow ...", unless it is
+told to stop. It puts the file that a piece names on the board before it calls it done, but NAME doesn't when the piece is
+called "what NAME forgets". POSTed a recording, it says how long it is and whether there was sound in it.
 
 Asked for one of the pieces of work in WORK, it does them step by step with the tools named there, in a repository that
 tests/run.sh makes for the git part.
@@ -80,6 +82,16 @@ def think(body):
     done = lambda asked, note: ("", tool("board_task"), {"id": int(task(asked)[1]), "status": "done", "note": note})
     user = next(t for m in reversed(messages) if m["role"] == "user" and not (t := text(m)).startswith("Your turn was ended"))
     said = "\n".join(text(m) for m in messages if m["role"] != "system")
+    given = lambda: next(text(m) for m in reversed(messages) if m["role"] != "system" and task("\n" + text(m)))
+
+    def finish(asked, note):
+        """Its file goes on the board, and then the task is done."""
+        file = re.search(r"these board files: ([^\s,]+)\.", asked)
+        forgets = re.search(r"\nTask \d+: what (\w+) forgets", asked)
+        if file and f"Put {file[1]} on the board" not in said and not (forgets and f"You are `{forgets[1]}`" in system):
+            return "", tool("board_put_file"), {"name": file[1], "content": "made"}
+        return done(asked, note)
+
     if "a worker on a small team" in system and (work := re.search(r"until told|without end|fill up", user)):
         enough = {"until told": "hand it over", "without end": "as many steps as one turn may", "fill up": "These tasks on the board are still yours"}[work[0]]
         steps = sum(m["role"] == "tool" for m in messages)
@@ -87,15 +99,14 @@ def think(body):
             return "That is done.", None, None
         if enough not in said:
             return "", tool("bash"), {"command": f"sleep {0 if work[0] == 'without end' else 4 if work[0] == 'until told' else 1}; echo step {steps + 1}"}
-        given = next(text(m) for m in reversed(messages) if task("\n" + text(m)))
-        return done("\n" + given, f"Handed over, {enough!r} being said.")
+        return done("\n" + given(), f"Handed over, {enough!r} being said.")
     out = "hand out: "
     if out in user and "a worker on a small team" not in system:
         pieces = user.split(out)[-1].split("\n")[0].split("; ")
-        given = sum(m["role"] == "tool" for m in messages[at:])
-        if given == len(pieces):
+        made = sum(m["role"] == "tool" for m in messages[at:])
+        if made == len(pieces):
             return "Handed out.", None, None
-        piece = re.match(r"(?P<title>.+?)(?: > (?P<to>\w+))?(?: after (?P<after>[\d ]+))?(?: in (?P<file>\S+))?$", pieces[given])
+        piece = re.match(r"(?P<title>.+?)(?: > (?P<to>\w+))?(?: after (?P<after>[\d ]+))?(?: in (?P<file>\S+))?$", pieces[made])
         new = {"title": piece["title"], "to": piece["to"], "after": [int(n) for n in (piece["after"] or "").split()], "files": [piece["file"]] if piece["file"] else []}
         return "", tool("board_assign"), {k: v for k, v in new.items() if v}
     if "a worker on a small team" in system and re.search(r"tasks that can start now:|open work on the shared list|is yours now|worked slowly|\nTask \d+: slow", text(last)):
@@ -106,20 +117,20 @@ def think(body):
         if task(text(last)):
             if "\nTask " + task(text(last))[1] + ": slow" in text(last):
                 return "", tool("bash"), {"command": "sleep 9; echo worked slowly"}
-            return done(text(last), "Made it.")
+            return finish(text(last), "Made it.")
         wanted = [n for n, title in re.findall(r"\n- (\d+): (.+)", text(last)) if not title.startswith("leave")]
         return ("", tool("board_take"), {"id": int(wanted[0])}) if wanted else ("Not for me.", None, None)
     if last["role"] == "tool":
         if text(last).startswith("Task "):
             return "That is done.", None, None
         if text(last).startswith(("Put ", "Sent ")):
-            return done([text(m) for m in messages if m["role"] == "user"][-1], text(last))
+            return done("\n" + given(), text(last))
         return f"({text(last)[:200]})", None, None
     asked = text(last)
     if "You were cut off" in asked and not task(asked):
-        given = [text(m) for m in messages if m["role"] == "user" and task(text(m))]
-        if given:
-            return done(given[-1], "Made it, after all.")
+        before = [text(m) for m in messages if m["role"] == "user" and task(text(m))]
+        if before:
+            return done(before[-1], "Made it, after all.")
     if "New on the board for you" in asked and tool("board_post"):
         if task(asked) and "for later" in asked:
             return "Later, then.", None, None
@@ -131,10 +142,13 @@ def think(body):
             if file and tool("send_file"):
                 return "", tool("send_file"), {"path": file[1]}
             time.sleep(2)
-            return done(asked, "Made it, and checked it.")
+            return finish(asked, "Made it, and checked it.")
         file = re.search(r"\bfetch (\S+)", asked)
         if file:
             return "", tool("board_get_file"), {"name": file[1], "save_as": file[1]}
+        on = re.search(r"\bpass (\d+) on to (\w+)", asked)
+        if on:
+            return "", tool("board_change"), {"id": int(on[1]), "to": on[2]}
         give = re.search(r"\bfor ([^:\n]+): (.+)", asked)
         if give:
             return "", tool("board_assign"), {"to": give[1], "title": give[2]}

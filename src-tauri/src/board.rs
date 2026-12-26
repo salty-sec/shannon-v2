@@ -5,7 +5,7 @@
 
 mod list;
 
-pub use list::{New, Task};
+pub use list::{Change, New, Task};
 
 use crate::{
     files::{Folder, size},
@@ -184,12 +184,38 @@ struct FileEntry {
     by: String,
     ts: f64,
     content: Bytes,
+    /// Who has had this version: whoever put it there, and those who got it whole.
+    seen: BTreeSet<String>,
 }
 
 impl FileEntry {
     /// What the app shows of it before it is opened.
     fn about(&self, name: &str) -> Value {
         json!({"name": name, "by": self.by, "ts": self.ts, "size": self.content.len(), "text": as_text(&self.content).is_some()})
+    }
+}
+
+/// How long ago that was, for a model.
+/// The tools that show how things stand.
+const LOOKS: [&str; 4] = ["board_read", "board_tasks", "board_agents", "board_watch"];
+
+/// Goes with what they show while all an agent can do is wait. A small model looks again and again otherwise, whatever it
+/// was told at the beginning, and doesn't know what ending a turn comes down to.
+const ONLY_WAITS: &str = "\n\n(You have no task to go on with now. If you are only waiting for the others, say so in your reply \
+                          and call no tool. That ends your turn, and you are woken as soon as something comes for you.)";
+
+fn since(ts: f64) -> String {
+    match now() - ts {
+        s if s < 90.0 => format!("{s:.0} s"),
+        s => format!("{:.0} min", s / 60.0),
+    }
+}
+
+/// Where to save somebody else's version of a file, next to one's own.
+fn beside(name: &str, by: &str) -> String {
+    match name.rsplit_once('/') {
+        Some((folder, file)) => format!("{folder}/{by}-{file}"),
+        None => format!("{by}-{name}"),
     }
 }
 
@@ -230,6 +256,8 @@ struct Inner {
     tasks: Vec<Task>,
     /// The open tasks each agent has been pointed to. It is asked about each of them once.
     offered: HashMap<String, BTreeSet<u64>>,
+    /// The first message that wasn't there yet when each agent last did something here, other than look.
+    acted: HashMap<String, u64>,
     files: BTreeMap<String, FileEntry>,
     activity: HashMap<String, VecDeque<Activity>>,
 }
@@ -466,6 +494,23 @@ impl Board {
             .any(|m| m.id == id && m.read.iter().any(|r| r == agent))
     }
 
+    /// Whom a model means to give a task to; empty for whoever is free.
+    fn owner(&self, to: &str) -> Result<String, String> {
+        let g = self.inner.lock().unwrap();
+        match g.who(to).filter(|w| g.agents.contains_key(w)) {
+            Some(w) => Ok(w),
+            None if to.trim().is_empty() || ANYONE.contains(&plain(to).as_str()) => {
+                Ok(String::new())
+            }
+            None => Err(format!(
+                "No agent called {:?}. Give the task to one of: {}. Or to \"anyone\": then it is open, for whoever is \
+                 free first.",
+                to.trim(),
+                g.team()
+            )),
+        }
+    }
+
     /// When an agent will read what was just put on the board for it, for whoever put it there. Empty when that is now.
     fn when_read(&self, from: &str, to: &str) -> String {
         let g = self.inner.lock().unwrap();
@@ -528,20 +573,17 @@ impl Board {
         } else {
             String::new()
         };
-        let heard = now() - a.last_heard;
         let heard = if a.last_heard == 0.0 {
             String::new()
-        } else if heard < 90.0 {
-            format!(", last heard {heard:.0} s ago")
         } else {
-            format!(", last heard {:.0} min ago", heard / 60.0)
+            format!(", last heard {} ago", since(a.last_heard))
         };
         let detail = if a.detail.is_empty() {
             String::new()
         } else {
             format!(" ({})", a.detail)
         };
-        let pace = a.pace.map_or(String::new(), |p| {
+        let pace = a.pace.map_or(", speed not known yet".into(), |p| {
             format!(
                 ", writes about {:.0} tokens/s, {:.0} s for a step of its work",
                 p.writes, p.step
@@ -590,7 +632,15 @@ impl Board {
         self.put(agent, name, content.into())
     }
 
-    /// Put a file on the board, in place of one of the same name.
+    /// An agent has that version of a file now, whole. Somebody may have put a newer one there meanwhile.
+    fn has_seen(&self, agent: &str, name: &str, content: &Bytes) {
+        let mut g = self.inner.lock().unwrap();
+        if let Some(f) = g.files.get_mut(name).filter(|f| f.content == *content) {
+            f.seen.insert(agent.into());
+        }
+    }
+
+    /// Put a file on the board, in place of one of the same name that the agent has seen.
     fn put(&self, agent: &str, name: &str, content: Bytes) -> Result<String, String> {
         if name.is_empty()
             || name.len() > 200
@@ -611,10 +661,30 @@ impl Board {
             by: agent.into(),
             ts: now(),
             content,
+            seen: BTreeSet::from([agent.into()]),
         };
         let about = entry.about(name);
         {
             let mut g = self.inner.lock().unwrap();
+            if let Some(there) = g.files.get_mut(name) {
+                // The same once more is nothing new for the others.
+                if there.content == entry.content {
+                    there.seen.insert(agent.into());
+                    return Ok(said);
+                }
+                // An agent that hears of a change only after its step, or that goes on from an older copy, would wipe
+                // out what somebody else has done since, and neither of them would know.
+                if !there.seen.contains(agent) {
+                    let by = there.by.clone();
+                    return Err(format!(
+                        "Not put on the board: the {name} there is from {}, and you haven’t seen it yet. Fetch it beside \
+                         yours first (board_get_file with save_as \"{}\"), compare the two, and put on the board what is \
+                         right. If yours is something else, give it another name (`name`).",
+                        g.called(&by),
+                        beside(name, &by)
+                    ));
+                }
+            }
             let others = g.files.iter().filter(|(n, _)| *n != name);
             let held: usize = others.map(|(_, f)| f.content.len()).sum();
             if held + entry.content.len() > MAX_FILES {
@@ -637,6 +707,7 @@ impl Board {
             return Err(self.call(agent, "board_get_file", &json!({"name": name})).0);
         };
         let (path, replaced) = self.folder(agent)?.write(save_as, &content).await?;
+        self.has_seen(agent, name, &content);
         Ok(format!(
             "Saved {name} in your folder as {path}, whole ({}){}.{}",
             match as_text(&content) {
@@ -662,12 +733,21 @@ impl Board {
 
     /// One MCP tool call from `agent`: (text, is_error).
     fn call(&self, agent: &str, name: &str, args: &Value) -> (String, bool) {
-        let s = |k: &str| {
-            args.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
+        let looks = LOOKS.contains(&name);
+        if !looks {
+            let mut g = self.inner.lock().unwrap();
+            let next = g.next_id;
+            g.acted.insert(agent.into(), next);
+        }
+        let (mut text, wrong) = self.answer(agent, name, args);
+        if looks && !wrong && self.only_waits(agent) {
+            text.push_str(ONLY_WAITS);
+        }
+        (text, wrong)
+    }
+
+    fn answer(&self, agent: &str, name: &str, args: &Value) -> (String, bool) {
+        let s = |k: &str| list::text(args.get(k));
         match name {
             "board_post" => {
                 let (to, text) = (s("to").trim().to_string(), s("text"));
@@ -700,23 +780,20 @@ impl Board {
                 )
             }
             "board_assign" => {
-                let to = s("to").trim().to_string();
-                let (who, team) = {
-                    let g = self.inner.lock().unwrap();
-                    (g.who(&to).filter(|w| g.agents.contains_key(w)), g.team())
-                };
-                let owner = match who {
-                    Some(w) => w,
-                    None if to.is_empty() || ANYONE.contains(&plain(&to).as_str()) => String::new(),
-                    None => {
-                        return (
-                            format!(
-                                "No agent called {to:?}. Give the task to one of: {team}. Or leave `to` out: then it \
-                                 is open, for whoever is free first."
-                            ),
-                            true,
-                        );
-                    }
+                // It has no `id`: a model that gives one means a task that is there.
+                if s("title").trim().is_empty()
+                    && let Some(id) = list::task_number(args.get("id"))
+                {
+                    return (
+                        format!(
+                            "This puts a new task on the list. To change task {id}, use board_change."
+                        ),
+                        true,
+                    );
+                }
+                let owner = match self.owner(&s("to")) {
+                    Ok(o) => o,
+                    Err(why) => return (why, true),
                 };
                 let new = New {
                     owner,
@@ -727,19 +804,54 @@ impl Board {
                 };
                 let when = self.when_read(agent, &new.owner);
                 match self.add_task(agent, new) {
-                    Ok(t) => (self.added(agent, &t, &when), false),
+                    Ok(t) => (self.added(agent, &t, None, &when), false),
                     Err(why) => (why, true),
                 }
             }
-            "board_take" => self.take(agent, list::task_numbers(args.get("id")).first().copied()),
-            "board_task" => match list::task_numbers(args.get("id")).first() {
-                Some(id) => self.set_task(agent, *id, &s("status"), &s("note")),
+            "board_change" => {
+                let Some(id) = list::task_number(args.get("id")) else {
+                    return (
+                        "Say which task: `id` is its number (see board_tasks).".into(),
+                        true,
+                    );
+                };
+                let written = |k: &str| Some(s(k)).filter(|v| !v.trim().is_empty());
+                let mut new = Change {
+                    title: written("title"),
+                    detail: written("detail"),
+                    files: Some(list::file_names(args.get("files"))).filter(|f| !f.is_empty()),
+                    ..Default::default()
+                };
+                if let Some(to) = written("to") {
+                    new.owner = match self.owner(&to) {
+                        Ok(o) => Some(o),
+                        Err(why) => return (why, true),
+                    };
+                }
+                // Some models fill in every field there is, with nothing in those they don't need. Then "waits for none" is
+                // meant only when nothing else is said.
+                let blank = |k: &str| args.get(k).and_then(Value::as_str) == Some("");
+                let fills = ["to", "title", "detail"].into_iter().any(blank);
+                let after = args.get("after").filter(|v| !v.is_null());
+                new.after = after
+                    .map(|v| list::task_numbers(Some(v)))
+                    .filter(|a| !a.is_empty() || !fills || new == Change::default());
+                let was = self.task(id).unwrap_or_default();
+                let when = self.when_read(agent, new.owner.as_ref().unwrap_or(&was.owner));
+                match self.change_task(agent, id, new) {
+                    Ok(t) => (self.added(agent, &t, Some(&was), &when), false),
+                    Err(why) => (why, true),
+                }
+            }
+            "board_take" => self.take(agent, list::task_number(args.get("id"))),
+            "board_task" => match list::task_number(args.get("id")) {
+                Some(id) => self.set_task(agent, id, &s("status"), &s("note")),
                 None => (
                     "Say which task: `id` is its number (see board_tasks).".into(),
                     true,
                 ),
             },
-            "board_tasks" => self.tasks_text(list::task_numbers(args.get("id")).first().copied()),
+            "board_tasks" => self.tasks_text(agent, list::task_number(args.get("id"))),
             "board_read" => {
                 let since = args.get("since").and_then(Value::as_u64).unwrap_or(0);
                 let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(30) as usize;
@@ -756,8 +868,9 @@ impl Board {
                 let text = mine[start..]
                     .iter()
                     .map(|m| {
+                        // Said in words, so that it isn't taken for a task's number.
                         format!(
-                            "[{}] {} -> {}{}:\n{}",
+                            "Message {}, {} -> {}{}:\n{}",
                             m.id,
                             g.called(&m.from),
                             g.called(&m.to),
@@ -786,10 +899,11 @@ impl Board {
                     .collect();
                 (
                     format!(
-                        "{}\n\nStatus: idle (waiting for a message), working, stalled (no sign of work for a while), \
+                        "{}{}\n\nStatus: idle (waiting for a message), working, stalled (no sign of work for a while), \
                          down (its process ended) or error (its model server isn't answering). Don't wait on an \
                          agent that is down, stalled or in error: do its part another way, or tell the person.",
-                        lines.join("\n")
+                        lines.join("\n"),
+                        g.speeds(agent)
                     ),
                     false,
                 )
@@ -825,20 +939,24 @@ impl Board {
                 (out.join("\n"), false)
             }
             "board_put_file" => {
-                let content = s("content");
+                // Only a text is what the file is to say, as it is.
+                let content = args.get("content").and_then(Value::as_str).unwrap_or("");
                 if content.is_empty() {
                     return (
                         "Give the file's `path` in your folder, or its `content` if it isn't in a file.".into(),
                         true,
                     );
                 }
-                match self.put(agent, s("name").trim(), content.into()) {
+                match self.put(agent, s("name").trim(), content.to_string().into()) {
                     Ok(said) => (said, false),
                     Err(why) => (why, true),
                 }
             }
             "board_get_file" => match self.file(&s("name")) {
                 Some(c) => {
+                    if as_text(&c).is_some_and(|t| t.len() <= MAX_TEXT) {
+                        self.has_seen(agent, &s("name"), &c);
+                    }
                     let (name, save) = (s("name"), "call board_get_file with save_as");
                     let said = match as_text(&c) {
                         None => format!(
@@ -913,15 +1031,17 @@ fn tools(person: &str) -> Value {
     json!([
         {"name": "board_post", "description": format!("Post a message on the board, for anything that isn't a task (see board_assign and board_task). `to` is an agent's name (see board_agents), \"all\" for every agent, or {person:?} for the person watching. Keep it short and concrete; put long content in a file (board_put_file) and name the file."),
          "inputSchema": {"type": "object", "properties": {"to": {"type": "string", "description": format!("An agent's name, \"all\", or {person:?}.")}, "text": {"type": "string", "description": "The message."}}, "required": ["to", "text"]}},
-        {"name": "board_assign", "description": "Put one piece of work on the team's shared task list. With `to`, that agent has it and is woken with it. Without `to` it is open: it stays on the list until somebody who is free takes it.",
-         "inputSchema": {"type": "object", "properties": {"title": {"type": "string", "description": "The piece in a few words."}, "to": {"type": "string", "description": "The agent's name (or yours). Leave it out for whoever is free first."}, "detail": {"type": "string", "description": "Everything they need: what to make, file names, names and signatures other pieces will call, how to check it."}, "after": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of tasks that have to be done first. It can't start before that, and whoever has it is told when it can."}, "files": {"type": "array", "items": {"type": "string"}, "description": "The board files it makes or changes. Open tasks with a file in common are done one after the other."}}, "required": ["title"]}},
+        {"name": "board_assign", "description": "Put one piece of work on the team's shared task list. With `to`, that agent has it and is woken with it. Without `to` it is open: it stays on the list until somebody who is free takes it. To change one that is there, use board_change.",
+         "inputSchema": {"type": "object", "properties": {"title": {"type": "string", "description": "The piece in a few words."}, "to": {"type": "string", "description": "The agent's name (or yours). Leave it out for whoever is free first."}, "detail": {"type": "string", "description": "Everything they need: what to make, file names, names and signatures other pieces will call, how to check it."}, "after": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of tasks that have to be done before this one can be begun. Whoever has it is told when it can start."}, "files": {"type": "array", "items": {"type": "string"}, "description": "The board files it makes or changes. They are asked for when it is marked done. Open tasks with a file in common are done one after the other."}}, "required": ["title"]}},
+        {"name": "board_change", "description": "Change a task that is on the shared list: give it to somebody else, say more about it, or change what it waits for or which files it makes. Give only what is to be different. Whoever that concerns is told.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "The task's number: 3 for \"Task 3: ...\"."}, "to": {"type": "string", "description": "Who does it from now on: an agent's name (or yours), or \"anyone\" for whoever is free first."}, "title": {"type": "string"}, "detail": {"type": "string", "description": "What is new or different. It is added to what the task says, so don't repeat that."}, "after": {"type": "array", "items": {"type": "integer"}, "description": "All the tasks it waits for from now on. Empty: none, so it can start."}, "files": {"type": "array", "items": {"type": "string"}, "description": "All the board files it makes or changes."}}, "required": ["id"]}},
         {"name": "board_take", "description": "Take an open task from the shared list: it is yours then and nobody else's, and you are told all of it. One at a time.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "The task's number. Leave it out for the first that can start."}}}},
-        {"name": "board_task", "description": "Move a task on the shared list. `done` and `blocked`, with a short note, also tell whoever gave it, so there is no need to post as well. `open` puts it back for whoever is free, and `dropped` says it isn't needed any more.",
-         "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "The task's number."}, "status": {"type": "string", "enum": ["doing", "done", "blocked", "open", "dropped"]}, "note": {"type": "string", "description": "For done: what you made, the board files, how you checked it. For blocked: what is in the way."}}, "required": ["id", "status"]}},
+        {"name": "board_task", "description": "Move a task of yours, or one you gave out, on the shared list. `done` and `blocked`, with a short note, also tell whoever gave it, so there is no need to post as well. `doing`, with a note on what is wrong, sends one that was done back to whoever made it. `open` puts it back for whoever is free, and `dropped` says it isn't needed any more.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "The task's number: 3 for \"Task 3: ...\"."}, "status": {"type": "string", "enum": ["doing", "done", "blocked", "open", "dropped"]}, "note": {"type": "string", "description": "For done: what you made, the board files, how you checked it. For blocked: what is in the way. For one you send back: what is wrong."}}, "required": ["id", "status"]}},
         {"name": "board_tasks", "description": "The team's shared task list: each task's number, status, title, who has it, what it waits for and its last note. With `id`, all of that one.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}}, "annotations": ro},
-        {"name": "board_read", "description": "Read the board's recent messages: those sent to you or to everyone, and those you sent, oldest first. `since` (a message id) returns only newer ones.",
+        {"name": "board_read", "description": "Read the board's recent messages: those sent to you or to everyone, and those you sent, oldest first. `since` (a message's number) returns only newer ones.",
          "inputSchema": {"type": "object", "properties": {"since": {"type": "integer"}, "limit": {"type": "integer", "description": "At most this many (default 30)."}}}, "annotations": ro},
         {"name": "board_agents", "description": "List the agents on the board and how each is doing: role, machine, model, status (idle, working, starting, recovering, stalled, down or error; one that is starting or recovering gets its messages when it is ready), how fast it writes, how full its context is, and when it was last heard from.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": ro},
@@ -1108,6 +1228,16 @@ mod tests {
             std::fs::read_to_string(base.join("lead/game/art.js")).unwrap(),
             code
         );
+        // Having it now, it may put a changed one there. The first one doesn't know that one.
+        std::fs::write(base.join("lead/game/art.js"), "draw(2)").unwrap();
+        let (said, bad) = call("lead", "board_put_file", json!({"path": "game/art.js"})).await;
+        assert!(!bad, "{said}");
+        let (said, bad) = call("one", "board_put_file", json!({"path": "art.js"})).await;
+        assert!(bad && said.contains("lead-art.js"), "{said}");
+        let get = json!({"name": "art.js", "save_as": "lead-art.js"});
+        assert!(!call("one", "board_get_file", get).await.1);
+        let (said, bad) = call("one", "board_put_file", json!({"path": "art.js"})).await;
+        assert!(!bad, "{said}");
         // Shown, a long file comes with a word on saving it.
         let (said, _) = call("lead", "board_get_file", json!({"name": "art.js"})).await;
         assert!(said.contains("save_as") && said.ends_with(&code));
@@ -1146,6 +1276,53 @@ mod tests {
         .await;
         assert!(bad && said.contains("art.js"), "{said}");
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn nobody_replaces_a_version_they_havent_seen() {
+        let (b, _rx) = board();
+        let put = |who: &str, name: &str, content: &str| {
+            let file = json!({"name": name, "content": content});
+            b.call(who, "board_put_file", &file)
+        };
+        let get = |who: &str, name: &str| b.call(who, "board_get_file", &json!({"name": name})).0;
+        let there = |name: &str| String::from_utf8(b.file(name).unwrap().to_vec()).unwrap();
+        assert!(!put("one", "src/sky.py", "round").1);
+        // Its own it replaces as often as it likes.
+        assert!(!put("one", "src/sky.py", "nearly round").1);
+        // The other knows nothing of it, and is told each time until it has seen it.
+        for _ in 0..2 {
+            let (said, bad) = put("lead", "src/sky.py", "crescent");
+            assert!(
+                bad && said.starts_with("Not put on the board: the src/sky.py there is from one, and you haven’t seen it")
+                    && said.contains("save_as \"src/one-sky.py\""),
+                "{said}"
+            );
+        }
+        assert_eq!(there("src/sky.py"), "nearly round");
+        assert!(!put("lead", "src/crescent.py", "crescent").1);
+        assert_eq!(get("lead", "src/sky.py"), "nearly round");
+        assert!(!put("lead", "src/sky.py", "crescent").1);
+        // Now it is the first one that goes on from an older copy.
+        assert!(put("one", "src/sky.py", "round, with stars").1);
+        // The same once more is no new version: the one who has seen it still has, and it stays whose it was.
+        assert!(!put("one", "src/sky.py", "crescent").1);
+        assert!(!put("lead", "src/sky.py", "crescent, thinner").1);
+        assert!(put("one", "src/sky.py", "round").1);
+        // And whoever comes to the same by itself has it.
+        assert!(!put("one", "src/sky.py", "crescent, thinner").1);
+        assert!(!put("one", "src/sky.py", "round").1);
+        // Of one that is too long to be shown, only having it whole counts.
+        assert!(!put("one", "log.txt", &"x".repeat(MAX_TEXT + 1)).1);
+        assert!(get("lead", "log.txt").contains("only its beginning"));
+        assert!(put("lead", "log.txt", "short").1);
+        // What was fetched while somebody put a newer one there isn't what is there now.
+        let old = b.file("log.txt").unwrap();
+        assert!(!put("one", "log.txt", "newer").1);
+        b.has_seen("lead", "log.txt", &old);
+        assert!(put("lead", "log.txt", "short").1);
+        b.has_seen("lead", "log.txt", &b.file("log.txt").unwrap());
+        assert!(!put("lead", "log.txt", "short").1);
     }
 
     #[test]

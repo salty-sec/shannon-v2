@@ -125,6 +125,7 @@ const TOOLS: Record<string, [(p: IconProps) => React.ReactElement, string]> = {
   board_get_file: [IconFile, 'Pick up'],
   board_files: [IconFile, 'Board files'],
   board_assign: [IconList, 'Give a task'],
+  board_change: [IconList, 'Change a task'],
   board_take: [IconList, 'Take a task'],
   board_task: [IconList, 'Task'],
   board_tasks: [IconList, 'Task list'],
