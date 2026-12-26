@@ -18,7 +18,7 @@ import { home } from './link'
 import { feel } from './look'
 import { Bar, Choice, Clock, Options, go } from './parts'
 
-type Send = (message: Record<string, unknown>) => void
+type Send = (message: Record<string, unknown>) => Promise<boolean>
 
 /** The box at the bottom that the conversation scrolls under; says how tall it is. */
 export function Dock({ children, onTall }: { children: ReactNode; onTall: (px: number) => void }) {
