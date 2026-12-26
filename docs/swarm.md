@@ -208,7 +208,7 @@ about it, and for how long.
 | **Its model server is off** and Shannon can't start it: nobody said how, it doesn't start, or you stopped it. | Looks every 15 seconds whether the server answers. When it does, whoever started it, the agent goes on. |
 | **Its computer can't be reached**: asleep, switched off, or the network is down. | Keeps trying for as long as the swarm runs: every few seconds at first, then every minute. When the computer is back, the agent is started there again with the conversation it had. |
 | **Its Betty ended.** | Starts it again with the same conversation. |
-| **Its answer broke off** with an error, though its model server is there. | Waits a few seconds and has it carry on. A request that the server turned down isn't sent again. |
+| **Its answer broke off** with an error, though its model server is there. | Waits a few seconds and has it carry on. A request that the server turned down isn't sent again, unless it only said to try later (too many requests, say). |
 | **It stalled**: nothing came from it for a while in the middle of a turn. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
 
 A hiccup that mends itself doesn't disturb the team. When somebody has to go without the agent, the board tells the
