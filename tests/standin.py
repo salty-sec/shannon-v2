@@ -13,7 +13,8 @@ sending it to the person's phone if it is "send FILE". Told to
 the Betty that asked (one on the other computer); to "unplug once" or "lock once", it takes the other computer off the
 network for a while, which wants a password after that if it was locked (tests/bin/ssh). Asked again, or told to carry on,
 it does the task. Some work has no end of its own: "keep at it until told" goes on step by step until it is told to hand
-it over, "work without end" until Betty ends the turn. "Keep this for later" it leaves as it is, and "fill up" fills its
+it over, "work without end" until Betty ends the turn, and "tick for two minutes" is one long command that writes a line a
+second in the file "ticks". "Keep this for later" it leaves as it is, and "fill up" fills its
 context, after which it needs to be told what it still has. Told as the coordinator to "hand out: ...", it puts each piece
 named there on the shared list: "write it > NAME" for that agent, the others open, "write it after 1 2" and "write it in
 FILE" as they say. Told to "pass 3 on to NAME", it gives a task that is on the list to somebody else. A worker takes the
@@ -100,6 +101,8 @@ def think(body):
         if enough not in said:
             return "", tool("bash"), {"command": f"sleep {0 if work[0] == 'without end' else 4 if work[0] == 'until told' else 1}; echo step {steps + 1}"}
         return done("\n" + given(), f"Handed over, {enough!r} being said.")
+    if "a worker on a small team" in system and "tick for two minutes" in user and last["role"] == "user":
+        return "", tool("bash"), {"command": "for i in $(seq 120); do echo $i >> ticks; sleep 1; done"}
     out = "hand out: "
     if out in user and "a worker on a small team" not in system:
         pieces = user.split(out)[-1].split("\n")[0].split("; ")

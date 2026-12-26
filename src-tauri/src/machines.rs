@@ -19,19 +19,9 @@ pub async fn status(host: Option<&str>, ask: bool) -> Result<Value, String> {
     urls.dedup();
     let mut answers: Vec<(String, bool)> = Vec::new();
     if !urls.is_empty() {
-        // Asked from the computer the profile is on: its 127.0.0.1 isn't this one's. Any answer at all, even "who are
-        // you?", means the server is up.
-        let words: Vec<String> = urls.iter().map(|u| sh_quote(u)).collect();
-        let script = format!(
-            "for u in {}; do c=$(curl -s -o /dev/null -m 3 -w '%{{http_code}}' \"$u/models\" 2>/dev/null); echo \"${{c:-000}} $u\"; done",
-            words.join(" ")
-        );
-        if let Ok(text) = agent::run_quiet(host, &script).await {
-            answers = String::from_utf8_lossy(&text)
-                .lines()
-                .filter_map(|l| l.split_once(' '))
-                .map(|(code, url)| (url.to_string(), code != "000"))
-                .collect();
+        // Asked from the computer the profile is on: its 127.0.0.1 isn't this one's.
+        if let Ok(text) = agent::run_quiet(host, &look_at(&urls)).await {
+            answers = who_answers(&String::from_utf8_lossy(&text));
         }
     }
     for p in list {
@@ -45,6 +35,28 @@ pub async fn status(host: Option<&str>, ask: bool) -> Result<Value, String> {
         }
     }
     Ok(profiles)
+}
+
+/// The shell's way to look whether servers answer: all at once, so that dead addresses don't add up. Any answer at all,
+/// even "who are you?", means the server is up. With neither curl nor wget there it says nothing, because it can't know.
+fn look_at(urls: &[String]) -> String {
+    let words: Vec<String> = urls.iter().map(|u| sh_quote(u)).collect();
+    format!(
+        "look() {{ if command -v curl >/dev/null 2>&1; then \
+             case $(curl -s -o /dev/null -m 3 -w '%{{http_code}}' \"$1/models\" 2>/dev/null) in 000|'') echo \"off $1\";; *) echo \"up $1\";; esac; \
+         elif command -v wget >/dev/null 2>&1; then \
+             said=$(LC_ALL=C wget -T 3 -t 1 -O /dev/null \"$1/models\" 2>&1); code=$?; \
+             case \"$code $said\" in 0\\ *|6\\ *|8\\ *|*'server returned error'*) echo \"up $1\";; *) echo \"off $1\";; esac; \
+         fi; }}; for u in {}; do look \"$u\" & done; wait",
+        words.join(" ")
+    )
+}
+
+fn who_answers(said: &str) -> Vec<(String, bool)> {
+    said.lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(how, url)| (url.to_string(), how == "up"))
+        .collect()
 }
 
 /// Whether an address is on this computer or the local network.
@@ -154,7 +166,53 @@ fn plainly(said: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{at_home, plainly};
+    use super::{at_home, look_at, plainly, who_answers};
+
+    /// The very shell line that runs on the other computer, with each of the programs it can use, and with neither.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_server_is_seen_with_curl_or_wget_and_nothing_is_said_without() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let up = format!("http://{}/v1", server.local_addr().unwrap());
+        // It wants a key, and is there all the same.
+        std::thread::spawn(move || {
+            for mut c in server.incoming().flatten() {
+                let _ = c.read(&mut [0; 2048]);
+                let _ = c.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let off = format!("http://{}/v1", gone.local_addr().unwrap());
+        drop(gone);
+        let dir = std::env::temp_dir().join(format!("shannon-look-{}", std::process::id()));
+        for program in ["curl", "wget", "neither"] {
+            let bin = dir.join(program);
+            std::fs::create_dir_all(&bin).unwrap();
+            let real = std::path::Path::new("/usr/bin").join(program);
+            let mut expected = vec![(up.clone(), true), (off.clone(), false)];
+            if program == "neither" {
+                expected.clear();
+            } else if real.exists() {
+                std::os::unix::fs::symlink(&real, bin.join(program)).unwrap();
+            } else {
+                continue;
+            }
+            let said = std::process::Command::new("/bin/sh")
+                .args(["-c", &look_at(&[up.clone(), off.clone()])])
+                .env_clear()
+                .env("PATH", &bin)
+                .output()
+                .unwrap();
+            // They are asked at once, so they answer in any order.
+            let mut answers = who_answers(&String::from_utf8_lossy(&said.stdout));
+            answers.sort_by_key(|(_, up)| !up);
+            assert_eq!(answers, expected, "with {program}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_failed_start_is_told_plainly() {

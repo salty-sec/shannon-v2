@@ -691,11 +691,12 @@ impl Swarm {
     }
 }
 
-/// Whether a model server turned a request down (Betty: "the model server answered 400: …"), rather than failing at it.
+/// Whether a model server turned a request down (Betty: "the model server answered 400: …"), rather than failing at it
+/// or asking for patience: 408 (it took too long), 425 (too early) and 429 (too many requests) mean try again later.
 fn turned_down(said: &str) -> bool {
-    said.split("server answered ")
-        .nth(1)
-        .is_some_and(|code| code.starts_with('4'))
+    said.split("server answered ").nth(1).is_some_and(|code| {
+        code.starts_with('4') && !["408", "425", "429"].iter().any(|c| code.starts_with(c))
+    })
 }
 
 /// Whether an SSH login failed for want of a password, rather than for want of a computer.
@@ -736,6 +737,9 @@ mod tests {
         for said in [
             "the model server reported: UR_RESULT_ERROR_DEVICE_LOST",
             "the model server answered 500: out of memory at 4096",
+            "the model server answered 429: too many requests",
+            "the model server answered 408: timed out after 4 minutes",
+            "the model server answered 425: too early",
             "couldn't understand the model server's reply: 4",
         ] {
             assert!(!turned_down(said), "{said}");

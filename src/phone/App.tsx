@@ -77,9 +77,10 @@ export default function App() {
 
   if (!h.link) return null
 
-  const attempt = (p: Promise<unknown>) => {
+  /** Says what went wrong, if anything did, and whether it went well. */
+  const attempt = (p: Promise<unknown>): Promise<boolean> => {
     setError('')
-    p.catch((e) => setError(String(e)))
+    return p.then(() => true, (e) => (setError(String(e)), false))
   }
   const send = (session: string, message: Record<string, unknown>) => attempt(home.send(session, message))
   const summary = h.known.sessions[id]
@@ -90,7 +91,7 @@ export default function App() {
   let body
   if (!h.link.paired) body = <Pair why={h.link.why} onPaired={h.setLink} />
   else if (screen === 'session' && part === 'changes') body = <Changes c={h.talk} session={id} saves={saves} setSaves={setSaves} />
-  else if (screen === 'session' && part === 'details') body = <Details s={summary} c={h.talk} send={(m) => send(id, m)} end={() => attempt(home.end(id).then(() => swap('#/')))} />
+  else if (screen === 'session' && part === 'details') body = <Details s={summary} c={h.talk} send={(m) => send(id, m)} end={() => void attempt(home.end(id).then(() => swap('#/')))} />
   else if (screen === 'session') body = <Session s={summary} c={h.talk} known={h.known.loaded} send={(m) => send(id, m)} offline={offline} />
   else if (screen === 'swarm' && id) body = <AgentTalk name={id} known={h.known} c={h.talk} />
   else if (screen === 'swarm') body = <SwarmScreen known={h.known} offline={offline} attempt={attempt} />

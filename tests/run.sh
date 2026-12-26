@@ -12,12 +12,13 @@
 #                                    is brought in, with a conflict on the way, and one that works in the folder), or rewind
 #                                    (going back to before a request, in a conversation that was closed and opened again),
 #                                    or tasks (open tasks that whoever is free takes from the team's shared list, and one
-#                                    that is passed on to somebody else)
+#                                    that is passed on to somebody else),
+#                                    or closing (Shannon is closed while an agent is in the middle of a long command)
 #   PICTURES=folder tests/run.sh     with pictures of the screens (PALETTE=dusk, or another, for how it looks in that one)
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
-parts=(names servers voice files messages recovery away tools git rewind tasks)
+parts=(names servers voice files messages recovery away tools git rewind tasks closing)
 
 if [ $# = 0 ]; then
     pids=()
@@ -61,6 +62,7 @@ cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
   {"name": "lead", "role": "coordinator", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/lead", "model": ""},
   {"name": "helper", "role": "worker", "host": "", "machine": "Here", "profile": "one", "workdir": "$work/helper", "model": ""}]}
 JSON
+if [ "$1" = closing ]; then sed -i 's/"stall_minutes": 5/"stall_minutes": 0.5/' "$XDG_CONFIG_HOME/shannon-v2/swarm.json"; fi
 if [ "$1" = tasks ]; then
     cat > "$XDG_CONFIG_HOME/shannon-v2/swarm.json" << JSON
 {"stall_minutes": 5, "agents": [
@@ -126,6 +128,12 @@ JSON
 python3 "$here/handover.py" make "$work/helper/high"
 PATH=$here/bin:$PATH SHANNON_SELFTEST=$1 "${SHANNON:-../src-tauri/target/debug/shannon}"
 if [ "$1" = files ]; then python3 "$here/handover.py" same "$work/helper/high" "$work/lead/high"; fi
+if [ "$1" = closing ]; then
+    ticks=$(wc -l < "$work/helper/ticks")
+    sleep 3
+    [ "$(wc -l < "$work/helper/ticks")" = "$ticks" ] || { echo "FAIL the agent went on working after Shannon was closed"; exit 1; }
+    echo "[selftest] PASS the agent stopped with Shannon, after $ticks seconds of its command"
+fi
 if [ "$1" = away ]; then
     for who in here there; do
         grep -q "^$who --what=idle" "$work/kept-awake" || { echo "FAIL keeping the computer $who awake"; exit 1; }

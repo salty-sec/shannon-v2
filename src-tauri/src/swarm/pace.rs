@@ -6,7 +6,7 @@
 use super::write_private;
 use crate::{agent::state_dir, board::Pace};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 /// How much of what was measured before still counts after another step: the last twenty or so matter.
 const KEPT: f64 = 0.95;
@@ -18,7 +18,13 @@ pub(super) struct Meter {
     writing: f64,
     steps: f64,
     waiting: f64,
+    /// What its server read anew, and how long that took.
+    read: f64,
+    reading: f64,
 }
+
+/// Tokens a second for a server that hasn't read anything yet: what a computer without a graphics card manages.
+const SLOW_READER: f64 = 20.0;
 
 impl Meter {
     /// Count a step, from the usage its Betty reports.
@@ -28,11 +34,29 @@ impl Meter {
             self.tokens = self.tokens * KEPT + tokens;
             self.writing = self.writing * KEPT + tokens / rate;
         }
+        // Not every server says how fast it reads. The time to its first word tells enough.
+        let new = n("prompt_tokens").unwrap_or(0.0) - n("cached_tokens").unwrap_or(0.0);
+        if let Some(took) = n("read_tps").map(|r| new / r).or(n("first_token_s"))
+            && new > 0.0
+        {
+            self.read = self.read * KEPT + new;
+            self.reading = self.reading * KEPT + took;
+        }
         if let Some(took) = n("total_s") {
             self.steps = self.steps * KEPT + 1.0;
             self.waiting = self.waiting * KEPT + took;
         }
         self.pace()
+    }
+
+    /// How long it may take to read this much, when nothing of it is in its server's memory.
+    pub fn to_read(&self, tokens: u64) -> Duration {
+        let speed = if self.reading > 0.0 {
+            self.read / self.reading
+        } else {
+            SLOW_READER
+        };
+        Duration::from_secs_f64(tokens as f64 / speed.max(1.0))
     }
 
     pub fn pace(&self) -> Option<Pace> {
@@ -89,6 +113,18 @@ mod tests {
             .unwrap();
         assert!((90.0..95.0).contains(&p.writes), "{p:?}");
         assert!((7.0..8.0).contains(&p.step), "{p:?}");
+    }
+
+    #[test]
+    fn a_slow_reader_gets_the_time_it_needs() {
+        let mut m = Meter::default();
+        assert_eq!(m.to_read(2000).as_secs(), 100, "nothing is known yet");
+        m.add(&json!({"prompt_tokens": 9000, "cached_tokens": 1000, "read_tps": 100.0}));
+        assert_eq!(m.to_read(40_000).as_secs(), 400);
+        // One that doesn't say how fast it reads.
+        let mut m = Meter::default();
+        m.add(&json!({"prompt_tokens": 9000, "cached_tokens": 1000, "first_token_s": 4.0}));
+        assert_eq!(m.to_read(40_000).as_secs(), 20);
     }
 
     #[test]
