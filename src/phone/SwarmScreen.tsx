@@ -38,7 +38,7 @@ function Seat({ a, at, task }: { a: BoardAgent; at: number; task?: BoardTask }) 
   )
 }
 
-export function SwarmScreen({ known, offline, attempt }: { known: Known; offline: boolean; attempt: (p: Promise<unknown>) => void }) {
+export function SwarmScreen({ known, offline, attempt }: { known: Known; offline: boolean; attempt: (p: Promise<unknown>) => Promise<boolean> }) {
   const { swarm, savedSwarm } = known
   const [view, setView] = useState<'board' | 'tasks'>('board')
   const [to, setTo] = useState('')

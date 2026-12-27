@@ -351,6 +351,11 @@ struct Live {
     settled: usize,
     thinking: usize,
     last_event: Instant,
+    /// The calls that are running, or wait for somebody's yes. Betty sees to it that none runs for ever.
+    calls: BTreeSet<String>,
+    /// Its model has something to read, and hasn't said anything since. How much there is, about, in tokens.
+    reading: bool,
+    to_read: u64,
     /// Nothing came from it for a while, in the middle of a turn.
     stalled: bool,
     stderr: Vec<String>,
@@ -389,6 +394,9 @@ impl Live {
             settled: 0,
             thinking: 0,
             last_event: Instant::now(),
+            calls: BTreeSet::new(),
+            reading: false,
+            to_read: 0,
             stalled: false,
             stderr: Vec::new(),
             care: Care::default(),
@@ -403,6 +411,51 @@ impl Live {
             Some(Trouble::Server) => self.care.at_work,
             Some(Trouble::Request) => self.busy || self.care.holds(),
         }
+    }
+
+    /// What an event says about why it may be quiet from here on: a tool is running, or its model is reading.
+    fn follow(&mut self, event: &Value) {
+        let s = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("");
+        let n = |k: &str| event.get(k).and_then(Value::as_u64).unwrap_or(0);
+        self.last_event = Instant::now();
+        match s("type") {
+            "thinking" | "text" | "tool_progress" => self.reading = false,
+            "tool_call" => {
+                self.reading = false;
+                self.calls.insert(s("id").to_string());
+            }
+            "tool_result" => {
+                self.reading = true;
+                self.calls.remove(s("id"));
+                self.to_read += s("output").len() as u64 / 4;
+            }
+            "ready" => self.to_read = self.to_read.max(n("opening_tokens")),
+            "step" => {
+                let used = |k| event.pointer(k).and_then(Value::as_u64).unwrap_or(0);
+                self.to_read = used("/usage/prompt_tokens") + used("/usage/completion_tokens");
+            }
+            "turn_start" => {
+                self.reading = true;
+                self.calls.clear();
+                self.to_read += s("text").len() as u64 / 4;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether it has been `quiet` for longer than its work explains, `stall` being how long is too long for a model
+    /// that was writing. A tool may take its time, and so may a slow computer with a long conversation to read.
+    fn is_stuck(&self, quiet: Duration, stall: Duration) -> bool {
+        let reading = if self.reading {
+            self.meter.to_read(self.to_read)
+        } else {
+            Duration::ZERO
+        };
+        self.busy
+            // A big model takes minutes to load: waiting for it is no standstill.
+            && !self.care.waiting
+            && self.calls.is_empty()
+            && quiet > stall + reading
     }
 
     /// Whether it has nothing to do and nothing to read, and could start on something.
@@ -825,6 +878,7 @@ impl Swarm {
             l.agent = Some(agent);
             l.run += 1;
             l.ready = false;
+            l.calls.clear();
             l.last_event = Instant::now();
             l.run
         };
@@ -927,7 +981,7 @@ impl Swarm {
         let unstuck = {
             let mut g = self.live.lock().unwrap();
             let Some(l) = g.get_mut(name) else { return };
-            l.last_event = Instant::now();
+            l.follow(&event);
             let stalled = std::mem::take(&mut l.stalled);
             if stalled {
                 l.care.told = false;
@@ -1596,12 +1650,9 @@ impl Swarm {
             let mut g = self.live.lock().unwrap();
             g.iter_mut()
                 .filter(|(_, l)| {
-                    // A big model takes minutes to load: waiting for it is no standstill.
-                    l.busy
-                        && l.agent.is_some()
-                        && !l.care.waiting
-                        && l.last_event.elapsed() > self.stall
+                    l.agent.is_some()
                         && !l.stalled
+                        && l.is_stuck(l.last_event.elapsed(), self.stall)
                 })
                 .map(|(n, l)| {
                     l.stalled = true;
@@ -1767,6 +1818,37 @@ pub fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_command_and_a_long_read_are_no_standstill() {
+        let spec: Result<AgentSpec, _> = serde_json::from_value(
+            json!({"name": "helper", "role": "worker", "profile": "p", "workdir": "~"}),
+        );
+        let mut l = Live::new(spec.unwrap(), "key".into());
+        let stall = Duration::from_secs(300);
+        let minutes = |n: u64| Duration::from_secs(n * 60);
+        l.busy = true;
+        l.follow(&json!({"type": "turn_start", "text": "Build it."}));
+        l.follow(&json!({"type": "thinking", "delta": "Hm"}));
+        assert!(!l.is_stuck(minutes(4), stall));
+        assert!(l.is_stuck(minutes(6), stall), "its model fell silent");
+
+        l.follow(&json!({"type": "tool_call", "id": "a", "name": "bash"}));
+        l.follow(&json!({"type": "tool_call", "id": "b", "name": "bash"}));
+        l.follow(&json!({"type": "tool_result", "id": "a", "ok": true, "output": ""}));
+        assert!(!l.is_stuck(minutes(30), stall), "one still runs");
+        l.follow(&json!({"type": "tool_result", "id": "b", "ok": true, "output": ""}));
+        assert!(l.is_stuck(minutes(6), stall));
+
+        // 40,000 tokens at 100 a second take more than six minutes.
+        let usage = json!({"prompt_tokens": 39_000, "completion_tokens": 1000, "read_tps": 100.0});
+        l.meter.add(&usage);
+        l.follow(&json!({"type": "step", "usage": usage}));
+        assert!(!l.is_stuck(minutes(11), stall));
+        assert!(l.is_stuck(minutes(12), stall));
+        l.follow(&json!({"type": "text", "delta": "Now"}));
+        assert!(l.is_stuck(minutes(6), stall), "it has begun to write");
+    }
 
     #[test]
     fn an_agents_id_is_fit_for_a_file() {

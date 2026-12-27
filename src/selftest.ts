@@ -1,7 +1,7 @@
 // The app testing itself (SHANNON_SELFTEST=1): it clicks and types through its own screens as a person would, with
 // real models, and reports each step on the back end's standard output, then quits. It checks the window itself, a whole
-// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, messages, recovery, away, tools, git and rewind need no
-// real model: tests/run.sh runs them with stand-ins.
+// conversation with its side panel, and a whole swarm. The parts called names, servers, voice, files, messages, recovery, away, tools, git, rewind, tasks and closing
+// need no real model: tests/run.sh runs them with stand-ins.
 import { invoke } from '@tauri-apps/api/core'
 import { api, type VoiceConfig } from './api'
 import { changeLook, settings } from './settings'
@@ -90,6 +90,8 @@ export async function selftest(o: SelftestOptions, parts: string) {
     if (o.late && wants('git')) await gitPart()
     if (o.late && wants('rewind')) await rewindPart()
     if (o.late && wants('tasks')) await tasksPart()
+    // Last, because it leaves an agent at work for tests/run.sh to look at once Shannon is closed.
+    if (o.late && wants('closing')) await closingPart()
   } catch (e) {
     failed++
     await say(`FAIL ${secs()} ${String(e)}`)
@@ -627,6 +629,18 @@ export async function selftest(o: SelftestOptions, parts: string) {
     seen = await talk(() => $$('.agent-panel .told').length === 2)
     await check('after its context was summarised it is told again what it still has', /Your context was just summarised[^]*Task 3: keep this for later/.test(seen.told[1]), seen.told[1])
     await stopSwarm()
+  }
+
+  /** An agent in the middle of a long command: that is no standstill, and it ends when Shannon is closed. */
+  async function closingPart() {
+    byText('.side-item', 'Swarm')!.click()
+    fill(await until('the box for the task', () => $<HTMLTextAreaElement>('.swarm-setup textarea'), 0.5), 'for helper: tick for two minutes')
+    await sleep(500)
+    enter($('.swarm-setup textarea')!)
+    await until('its command to run', () => state('helper') === 'working' && /bash/.test($('.agent-now', card('helper'))?.textContent ?? ''), 1)
+    // Longer than an agent may be quiet here, with the five seconds between two looks.
+    await sleep(38_000)
+    await check('a long command is no standstill', state('helper') === 'working' && !/stalled/.test(board()), `${state('helper')}; ${words('.bm.system').join(' | ')}`)
   }
 
   /** Open tasks: who takes them, what they wait for, what the person does with them, and what becomes of one nobody takes. */

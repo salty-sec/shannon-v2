@@ -208,8 +208,8 @@ about it, and for how long.
 | **Its model server is off** and Shannon can't start it: nobody said how, it doesn't start, or you stopped it. | Looks every 15 seconds whether the server answers. When it does, whoever started it, the agent goes on. |
 | **Its computer can't be reached**: asleep, switched off, or the network is down. | Keeps trying for as long as the swarm runs: every few seconds at first, then every minute. When the computer is back, the agent is started there again with the conversation it had. |
 | **Its Betty ended.** | Starts it again with the same conversation. |
-| **Its answer broke off** with an error, though its model server is there. | Waits a few seconds and has it carry on. A request that the server turned down isn't sent again. |
-| **It stalled**: nothing came from it for a while in the middle of a turn. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
+| **Its answer broke off** with an error, though its model server is there. | Waits a few seconds and has it carry on. A request that the server turned down isn't sent again, unless it only said to try later (too many requests, say). |
+| **It stalled**: nothing came from it for a while in the middle of a turn, and neither a running tool nor a long read explains it. | Tells the coordinator. A slow model may still finish, so ending the turn is left to you. |
 
 A hiccup that mends itself doesn't disturb the team. When somebody has to go without the agent, the board tells the
 coordinator, with the tasks that agent had, so it can do them itself or give them to somebody else. It hears again when
@@ -232,7 +232,9 @@ brought back three times without finishing a turn waits for you. A smaller conte
 
 How long an agent may be quiet before it counts as stalled is set when you put the team together (five minutes to begin
 with). A model that thinks for a long time still streams its thinking, so a slow agent is not a stalled one, and neither is
-one whose model is still loading.
+one whose model is still loading. Time spent in a tool doesn't count, because Betty itself ends a tool that takes too
+long. Before a model's first word, Shannon adds the time it needs to read the conversation, going by how fast its server
+has been reading.
 
 ## Questions
 

@@ -12,7 +12,7 @@ import { setup } from '../servers'
 import { settings } from '../settings'
 import { doing, fresh, todosOf, type Conversation } from '../state'
 import { faceOf, inOrder, nameable, naming, unwell, whoClass, type Naming, type SwarmView, unread } from '../team'
-import { openGuide, say, saying, ui } from '../ui'
+import { openGuide, say, saying, ui, wentWell } from '../ui'
 import { Composer } from './Composer'
 import { Buddy } from './Crew'
 import { Ring, ofMax, percent } from './Gauge'
@@ -331,7 +331,7 @@ export function Swarm({ view, convs, onStart, onStop }: { view: SwarmView; convs
                 return <Message key={m.id} m={m} names={names} who={who} answer={asker?.question ? { options: asker.question.options, onPick: (t) => void saying(api.swarmPost(asker.name, t)) } : undefined} />
               })}
             </div>
-            <Composer placeholder={asks.some((a) => a.name === target) ? `Answer ${who(target)}` : `Write to ${who(target)}`} onSend={(text) => void saying(api.swarmPost(target, text))}
+            <Composer placeholder={asks.some((a) => a.name === target) ? `Answer ${who(target)}` : `Write to ${who(target)}`} onSend={(text) => wentWell(api.swarmPost(target, text))}
               tools={<PickButton title="Who it's for" value={target} onChange={setTo} options={[...agents.map((a) => [a.name, `To ${a.called}`, a.question?.to === 'person' ? 'waiting for your answer' : STATUS[a.status]] as [string, string, string]), ['all', 'To everyone', 'each agent gets it']]} />} />
           </section>
         </div>

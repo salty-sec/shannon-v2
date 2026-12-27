@@ -51,3 +51,5 @@ export function say(text: string, tone: 'bad' | 'good' = 'bad') {
 export const dismiss = (id: number) => ui.toasts.set((t) => t.filter((x) => x.id !== id))
 /** For a promise nobody waits on: what goes wrong is said in a toast. */
 export const saying = <T,>(p: Promise<T>): Promise<T | undefined> => p.catch((e) => void say(String(e)))
+/** The same, for whoever wants to know whether it went well. */
+export const wentWell = (p: Promise<unknown>): Promise<boolean> => p.then(() => true, (e) => (say(String(e)), false))

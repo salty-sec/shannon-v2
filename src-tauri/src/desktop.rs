@@ -12,7 +12,7 @@ use crate::{
     repo, store, swarm, tools, voice,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 type H<'a> = State<'a, Arc<Hub>>;
@@ -543,9 +543,22 @@ fn report(line: String) {
     println!("[selftest] {line}");
 }
 
+/// End every conversation and the swarm, and give their agents a few seconds to stop what they are doing.
+async fn end_agents(hub: &Hub) {
+    // A team that is still starting, say on a computer that doesn't answer, mustn't keep Shannon open.
+    let _ = tokio::time::timeout(Duration::from_secs(2), hub.close()).await;
+    agent::all_ended(Duration::from_secs(5)).await;
+}
+
 #[tauri::command]
-fn quit(app: AppHandle, code: i32) {
+async fn quit(app: AppHandle, hub: H<'_>, code: i32) -> Result<(), String> {
+    // Out of sight at once: what is left to do needs no window.
+    for w in app.webview_windows().values() {
+        let _ = w.hide();
+    }
+    end_agents(&hub).await;
     app.exit(code);
+    Ok(())
 }
 
 #[tauri::command]
@@ -638,6 +651,9 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 app.state::<voice::Voice>().close();
+                // Closed some other way than by Shannon's own button, the agents are still there.
+                let hub = app.state::<Arc<Hub>>().inner().clone();
+                tauri::async_runtime::block_on(end_agents(&hub));
             }
         });
 }

@@ -10,7 +10,8 @@ export function Composer({ placeholder, busy, disabled, draft, onSend, onStop, c
   disabled?: boolean
   /** Words to put in the box. */
   draft?: { text: string }
-  onSend: (text: string) => void
+  /** Answering false (later, too) puts the words back: they weren't taken. */
+  onSend: (text: string) => void | Promise<boolean>
   onStop?: () => void
   children?: ReactNode
 }) {
@@ -43,7 +44,8 @@ export function Composer({ placeholder, busy, disabled, draft, onSend, onStop, c
             disabled={disabled || !text.trim()}
             onClick={() => {
               feel('done')
-              onSend(text.trim())
+              const t = text.trim()
+              void onSend(t)?.then((taken) => taken || setText((now) => now || t))
               setText('')
               setSent((n) => n + 1)
             }}

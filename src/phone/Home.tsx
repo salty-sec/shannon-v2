@@ -145,7 +145,7 @@ function Start({ known, offline, starting, setStarting, onError }: { known: Know
   }
   return (
     <>
-      <Composer draft={draft} disabled={offline || starting} placeholder={starting ? 'Starting…' : `Ask ${profile?.display ?? 'a model'} to build something`} onSend={start}>
+      <Composer draft={draft} disabled={offline || starting} placeholder={starting ? 'Starting…' : `Ask ${profile?.display ?? 'a model'} to build something`} onSend={(text) => void start(text)}>
         {machines.length > 1 && (
           <Choice icon={<IconComputer size={15} />} title="Computer" value={host} onChange={setHost} options={machines.map((m) => [m.host, m.name, m.host || 'Where Shannon runs'])} />
         )}
